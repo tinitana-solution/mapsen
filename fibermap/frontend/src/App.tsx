@@ -5,7 +5,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import Map, { NavigationControl, ScaleControl, Marker, Source, Layer } from 'react-map-gl/maplibre';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Layers, MapPin, Activity, Settings, GitPullRequest, Server, LogOut, Users, ChevronDown, ChevronUp, Menu, X, LayoutDashboard, Upload, GripVertical } from 'lucide-react';
+import { MapPin, Activity, Settings, Server, LogOut, Users, ChevronDown, ChevronUp, Menu, X, LayoutDashboard, Upload, GripVertical } from 'lucide-react';
 import { useDraggablePanel } from './lib/useDraggablePanel';
 import { reserveTarget } from './lib/reserveSelection';
 import { MapToolbar } from './components/MapToolbar';
@@ -52,7 +52,6 @@ import {
   elementColor,
   fetchElements,
   fiberWidth,
-  hasInterior,
   readJson,
   updateElement,
   type ElementKind,
@@ -750,12 +749,6 @@ function App() {
     refreshMapData();
   };
 
-  const handleOpenBoxEditor = (element: NetworkElement) => {
-    if (!hasInterior(element)) return;
-    setPreloadBoxId(element.id);
-    setActiveTab('box-editor');
-  };
-
   const openTrace = (kind: ElementKind, id: string, fiberId: string | null = null) => {
     setPreloadBoxId(id);
     setPreloadKind(kind);
@@ -763,8 +756,6 @@ function App() {
     setConnectionsTableTarget(null);
     setActiveTab('trace');
   };
-
-  const handleViewConnections = (element: NetworkElement) => openTrace(element.kind, element.id);
 
   // On narrow screens the sidebar is an off-canvas drawer; picking a section should close
   // it automatically so the user immediately sees the content instead of an empty drawer.
@@ -860,22 +851,6 @@ function App() {
           >
             <Users className="nav-icon" aria-hidden="true" />
             <span>Clientes</span>
-          </button>
-          <button
-            className={`nav-item ${activeTab === 'box-editor' ? 'active' : ''}`}
-            onClick={() => handleSelectTab('box-editor')}
-            aria-current={activeTab === 'box-editor' ? 'page' : undefined}
-          >
-            <GitPullRequest className="nav-icon" aria-hidden="true" />
-            <span>Editor de Conexiones</span>
-          </button>
-          <button
-            className={`nav-item ${activeTab === 'trace' ? 'active' : ''}`}
-            onClick={() => handleSelectTab('trace')}
-            aria-current={activeTab === 'trace' ? 'page' : undefined}
-          >
-            <Layers className="nav-icon" aria-hidden="true" />
-            <span>Trazabilidad</span>
           </button>
         </nav>
 
@@ -1192,11 +1167,9 @@ function App() {
                 <ElementPropertiesPanel
                   element={selectedElement}
                   onClose={() => setSelectedElement(null)}
-                  onOpenEditor={() => handleOpenBoxEditor(selectedElement)}
                   onEdit={() => setEditingElement(selectedElement)}
                   onDelete={() => handleDeleteElement(selectedElement)}
                   onViewSlacks={() => setSlackBox(selectedElement)}
-                  onViewConnections={() => handleViewConnections(selectedElement)}
                   onViewConnectionsTable={() => setConnectionsTableTarget({ kind: selectedElement.kind, id: selectedElement.id })}
                 />
               )}
