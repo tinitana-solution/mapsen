@@ -1,10 +1,13 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
-import { useEffect } from 'react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Eye, EyeOff, GripVertical } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useMap } from 'react-map-gl/maplibre';
+import { useDraggablePanel } from '../lib/useDraggablePanel';
 import './MapDirectionControl.css';
 
-export default function MapDirectionControl({ enabled }: { enabled: boolean }) {
+export default function MapDirectionControl({ enabled, legendOpen }: { enabled: boolean; legendOpen: boolean }) {
   const { current } = useMap();
+  const [visible, setVisible] = useState(true);
+  const drag = useDraggablePanel('fibermap.mapDirection.position', true);
   const move = (x: number, y: number) => current?.getMap().panBy([x, y], { duration: 180 });
   useEffect(() => {
     if (!enabled) return;
@@ -19,10 +22,16 @@ export default function MapDirectionControl({ enabled }: { enabled: boolean }) {
     window.addEventListener('keydown', handle);
     return () => window.removeEventListener('keydown', handle);
   }, [enabled, current]);
-  return <div className="map-direction" role="group" aria-label="Mover el mapa" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-    <button className="direction-up" type="button" aria-label="Mover mapa al norte" onClick={() => move(0, -80)}><ArrowUp size={16} /></button>
-    <button className="direction-left" type="button" aria-label="Mover mapa al oeste" onClick={() => move(-80, 0)}><ArrowLeft size={16} /></button>
-    <button className="direction-right" type="button" aria-label="Mover mapa al este" onClick={() => move(80, 0)}><ArrowRight size={16} /></button>
-    <button className="direction-down" type="button" aria-label="Mover mapa al sur" onClick={() => move(0, 80)}><ArrowDown size={16} /></button>
+  return <div ref={drag.panelRef} className={`map-direction${legendOpen && !drag.moved ? ' legend-expanded' : ''}`} style={drag.style ? { ...drag.style, bottom: 'auto' } : undefined} role="group" aria-label="Controles de dirección del mapa" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+    <div className="direction-arrows" id="map-direction-arrows" hidden={!visible}>
+      <button className="direction-up" type="button" aria-label="Mover mapa al norte" onClick={() => move(0, -80)}><ArrowUp size={16} /></button>
+      <button className="direction-left" type="button" aria-label="Mover mapa al oeste" onClick={() => move(-80, 0)}><ArrowLeft size={16} /></button>
+      <button className="direction-right" type="button" aria-label="Mover mapa al este" onClick={() => move(80, 0)}><ArrowRight size={16} /></button>
+      <button className="direction-down" type="button" aria-label="Mover mapa al sur" onClick={() => move(0, 80)}><ArrowDown size={16} /></button>
+    </div>
+    <div className="direction-actions">
+      <button type="button" className="direction-grip" title="Arrastra para mover; doble clic para restablecer" aria-label="Mover controles: usa las flechas; Inicio para restablecer" {...drag.headerProps} {...drag.handleProps}><GripVertical size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label={visible ? 'Ocultar flechas del mapa' : 'Mostrar flechas del mapa'} aria-expanded={visible} aria-controls="map-direction-arrows" title={visible ? 'Ocultar flechas' : 'Mostrar flechas'} onClick={() => setVisible(value => !value)}>{visible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+    </div>
   </div>;
 }

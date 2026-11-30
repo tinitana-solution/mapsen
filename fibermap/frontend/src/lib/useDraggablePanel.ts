@@ -31,7 +31,7 @@ function store(storageKey: string, position: Position | null) {
 // Permite mover un panel `position: absolute` arrastrando su cabecera (ratón o táctil) o con
 // las flechas del teclado. Sin posición guardada el panel queda "anclado" por su CSS (a la
 // derecha); al moverlo se recuerda para la próxima vez. Doble clic o Inicio lo devuelve a su sitio.
-export function useDraggablePanel(storageKey: string) {
+export function useDraggablePanel(storageKey: string, keepFullyVisible = false) {
   const panelRef = useRef<HTMLDivElement>(null);
   const dragOffset = useRef<{ dx: number; dy: number } | null>(null);
   const [position, setPositionState] = useState<Position | null>(() => readStored(storageKey));
@@ -49,9 +49,9 @@ export function useDraggablePanel(storageKey: string) {
     const parent = panel?.offsetParent as HTMLElement | null;
     if (!panel || !parent) return { left, top };
     const maxLeft = Math.max(0, parent.clientWidth - panel.offsetWidth);
-    const maxTop = Math.max(0, parent.clientHeight - 56);
+    const maxTop = Math.max(0, parent.clientHeight - (keepFullyVisible ? panel.offsetHeight : 56));
     return { left: Math.min(Math.max(0, left), maxLeft), top: Math.min(Math.max(0, top), maxTop) };
-  }, []);
+  }, [keepFullyVisible]);
 
   const currentPosition = useCallback((): Position | null => {
     const panel = panelRef.current;

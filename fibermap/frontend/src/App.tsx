@@ -5,7 +5,8 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import Map, { NavigationControl, ScaleControl, Marker, Source, Layer } from 'react-map-gl/maplibre';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Layers, MapPin, Activity, Settings, GitPullRequest, Server, LogOut, Users, ChevronDown, ChevronUp, Menu, X, LayoutDashboard, Upload } from 'lucide-react';
+import { Layers, MapPin, Activity, Settings, GitPullRequest, Server, LogOut, Users, ChevronDown, ChevronUp, Menu, X, LayoutDashboard, Upload, GripVertical } from 'lucide-react';
+import { useDraggablePanel } from './lib/useDraggablePanel';
 import { reserveTarget } from './lib/reserveSelection';
 import { MapToolbar } from './components/MapToolbar';
 import { CreateNodeForm } from './components/CreateNodeForm';
@@ -163,6 +164,7 @@ function App() {
   const [connectionLost, setConnectionLost] = useState(false);
   const [connectionNoticeClosed, setConnectionNoticeClosed] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
+  const legendDrag = useDraggablePanel('fibermap.infrastructureLegend.position', true);
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
   const [activeBaseMap, setActiveBaseMap] = useState<BaseMapId>(DEFAULT_BASE_MAP);
   const [mapLoaded, setMapLoaded] = useState(false);
@@ -937,7 +939,7 @@ function App() {
               <NavigationControl position="top-right" />
               <ScaleControl position="bottom-right" unit="metric" maxWidth={110} />
               <MapScaleIndicator polesEnabled={preferences.showImportedPoles || snappingPoles} />
-              <MapDirectionControl enabled={activeTab === 'map' && !slackBox && !slackPole} />
+              <MapDirectionControl enabled={activeTab === 'map' && !slackBox && !slackPole} legendOpen={legendOpen && !legendDrag.moved} />
               <MapLayerControl current={activeBaseMap} defaultMap={preferences.defaultBaseMap} onChange={setActiveBaseMap} onSaveDefault={async () => {
                 const response = await apiFetch('/auth/preferences', { method: 'PATCH', body: JSON.stringify({ defaultBaseMap: activeBaseMap }) });
                 const body = await response.json().catch(() => ({}));
@@ -1307,8 +1309,10 @@ function App() {
               </DrawPanel>
             )}
 
-            <div className="map-overlay">
+            <div ref={legendDrag.panelRef} className="map-overlay" style={legendDrag.style ? { ...legendDrag.style, bottom: 'auto' } : undefined}>
               <div className={`overlay-panel ${legendOpen ? 'expanded' : 'collapsed'}`}>
+                <div className="overlay-panel-header">
+                <button type="button" className="overlay-panel-grip" title="Arrastra para mover; doble clic para restablecer" aria-label="Mover leyenda: usa las flechas; Inicio para restablecer" {...legendDrag.headerProps} {...legendDrag.handleProps}><GripVertical size={17} aria-hidden="true" /></button>
                 <button
                   type="button"
                   className="overlay-panel-toggle"
@@ -1319,6 +1323,7 @@ function App() {
                   <h3>Infraestructura</h3>
                   {legendOpen ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronUp size={16} aria-hidden="true" />}
                 </button>
+                </div>
                 {legendOpen && (
                   <div className="overlay-panel-body" id="infrastructure-legend-body">
                     <div className="legend-item">
