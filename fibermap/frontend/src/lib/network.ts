@@ -29,7 +29,7 @@ export const fiberCountLabel = (count: number) => (count === 2 ? '2 hilos (DROP)
 export const MANGA_TYPES = [
   { value: 'DISTRIBUCION', label: 'Distribución', help: 'Reparte la señal de nodo a nodo y hacia las cajas NAP, con splitters primarios 1:8.' },
   { value: 'PASO', label: 'De paso', help: 'Solo pasa la fibra de un nodo a otro, sin dividir la señal.' },
-  { value: 'EMPALME', label: 'De empalme', help: 'Une tramos de fibra reparados después de una ruptura.' },
+  { value: 'EMPALME', label: 'De empalme', help: 'Puede ubicarse fuera de los postes y conectar hilos del mismo número entre una entrada y una salida.' },
 ];
 
 export const MANGA_TYPE_LABELS: Record<string, string> = Object.fromEntries(MANGA_TYPES.map((t) => [t.value, t.label]));
@@ -145,6 +145,7 @@ export interface NewElementValues {
   capacity?: number;
   mangaType?: string;
   splitterRatio?: string;
+  cableId?: string;
 }
 
 export async function createElement(kind: ElementKind, v: NewElementValues): Promise<NetworkElement> {
@@ -155,7 +156,7 @@ export async function createElement(kind: ElementKind, v: NewElementValues): Pro
       body = { name: v.name, latitude: v.latitude, longitude: v.longitude, capacity: v.capacity };
       break;
     case 'MANGA':
-      body = { name: v.name, type: 'MANGA', mangaType: v.mangaType, capacity: v.capacity, lat: v.latitude, lng: v.longitude };
+      body = { name: v.name, type: 'MANGA', mangaType: v.mangaType, capacity: v.capacity, lat: v.latitude, lng: v.longitude, cableId: v.cableId };
       break;
     case 'NAP':
       body = { name: v.name, type: 'NAP', splitterRatio: v.splitterRatio, lat: v.latitude, lng: v.longitude };
