@@ -1,0 +1,10 @@
+.map-layer-control { position: absolute; z-index: 6; top: 10px; right: 58px; color: #f8fafc; font-size: .82rem; }
+.map-layer-toggle { display: flex; align-items: center; gap: .4rem; padding: .55rem .7rem; border: 1px solid #64748b; border-radius: .5rem; background: #1e293bf2; color: inherit; font: inherit; cursor: pointer; }
+.map-layer-menu { position: absolute; top: calc(100% + .4rem); right: 0; width: 245px; max-width: calc(100vw - 2rem); padding: .8rem; border: 1px solid #475569; border-radius: .6rem; background: #1e293bf5; box-shadow: 0 6px 20px #0005; }
+.map-layer-menu > strong { display: block; margin-bottom: .45rem; }
+.map-layer-option { display: flex; align-items: center; gap: .55rem; padding: .4rem 0; cursor: pointer; }
+.map-layer-option input { accent-color: #3b82f6; }
+.map-layer-option small { display: block; color: #93c5fd; font-size: .7rem; }
+.map-layer-save { width: 100%; margin-top: .5rem; padding: .5rem; border: 0; border-radius: .4rem; background: #2563eb; color: white; cursor: pointer; }
+.map-layer-save:disabled { opacity: .6; cursor: default; }
+.map-layer-error { margin: .5rem 0 0; color: #fecaca; }

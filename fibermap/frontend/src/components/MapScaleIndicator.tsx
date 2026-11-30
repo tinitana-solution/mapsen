@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useMap } from 'react-map-gl/maplibre';
 import { POLE_MIN_ZOOM, scaleDenominator, zoomLevel } from '../lib/mapZoom';
+import { GripVertical } from 'lucide-react';
+import { useDraggablePanel } from '../lib/useDraggablePanel';
 import './MapScaleIndicator.css';
 
 const BAR_MIN_ZOOM = 10;
@@ -17,6 +19,7 @@ interface MapScaleIndicatorProps {
 export default function MapScaleIndicator({ polesEnabled }: MapScaleIndicatorProps) {
   const { current: mapRef } = useMap();
   const [view, setView] = useState({ zoom: 0, latitude: 0 });
+  const drag = useDraggablePanel('fibermap.mapScale.position');
 
   useEffect(() => {
     const map = mapRef?.getMap();
@@ -36,8 +39,9 @@ export default function MapScaleIndicator({ polesEnabled }: MapScaleIndicatorPro
   const polesVisible = polesEnabled && view.zoom >= POLE_MIN_ZOOM;
 
   return (
-    <div className="map-scale-indicator" aria-label={`Nivel de zoom ${view.zoom.toFixed(1)}: ${level.label}`}>
-      <div className="map-scale-row">
+    <div ref={drag.panelRef} className="map-scale-indicator" style={drag.style ? { ...drag.style, bottom: 'auto' } : undefined} aria-label={`Nivel de zoom ${view.zoom.toFixed(1)}: ${level.label}`} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
+      <div className="map-scale-row map-scale-handle" {...drag.headerProps} title="Arrastra para mover; doble clic para restablecer">
+        <button type="button" data-no-drag className="map-scale-grip" aria-label="Mover indicador: usa las flechas; Inicio para restablecer" {...drag.handleProps}><GripVertical size={16} aria-hidden="true" /></button>
         <strong>{level.label}</strong>
         <span>Zoom {view.zoom.toFixed(1)}</span>
       </div>
