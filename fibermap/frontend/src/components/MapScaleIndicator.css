@@ -1,7 +1,7 @@
 .map-scale-indicator {
   position: absolute;
   right: 0.75rem;
-  bottom: 4.6rem;
+  bottom: 6.5rem;
   z-index: 5;
   width: 210px;
   padding: 0.55rem 0.7rem;
@@ -28,5 +28,5 @@
 .poles-off { color: #fcd34d; }
 
 @media (max-width: 860px) {
-  .map-scale-indicator { bottom: 5.4rem; width: 180px; }
+  .map-scale-indicator { bottom: 6.5rem; width: 180px; }
 }
