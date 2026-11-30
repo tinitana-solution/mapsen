@@ -1,6 +1,6 @@
-.map-layer-control { position: absolute; z-index: 6; top: 10px; right: 58px; color: #f8fafc; font-size: .82rem; }
+.map-layer-control { position: absolute; z-index: 6; bottom: 2.6rem; right: .75rem; color: #f8fafc; font-size: .82rem; }
 .map-layer-toggle { display: flex; align-items: center; gap: .4rem; padding: .55rem .7rem; border: 1px solid #64748b; border-radius: .5rem; background: #1e293bf2; color: inherit; font: inherit; cursor: pointer; }
-.map-layer-menu { position: absolute; top: calc(100% + .4rem); right: 0; width: 245px; max-width: calc(100vw - 2rem); padding: .8rem; border: 1px solid #475569; border-radius: .6rem; background: #1e293bf5; box-shadow: 0 6px 20px #0005; }
+.map-layer-menu { position: absolute; bottom: calc(100% + .4rem); right: 0; width: 245px; max-width: calc(100vw - 2rem); padding: .8rem; border: 1px solid #475569; border-radius: .6rem; background: #1e293bf5; box-shadow: 0 6px 20px #0005; }
 .map-layer-menu > strong { display: block; margin-bottom: .45rem; }
 .map-layer-option { display: flex; align-items: center; gap: .55rem; padding: .4rem 0; cursor: pointer; }
 .map-layer-option input { accent-color: #3b82f6; }

@@ -1,8 +1,12 @@
+import BoxSlackModal, { type BoxSlack } from './components/BoxSlackModal';
+import { Infinity as InfinityIcon } from 'lucide-react';
+import { useHistory } from './lib/useHistory';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import Map, { NavigationControl, ScaleControl, Marker, Source, Layer } from 'react-map-gl/maplibre';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MapPin, Activity, Settings, Server, LogOut, Users, ChevronDown, ChevronUp, Menu, X, LayoutDashboard, Upload } from 'lucide-react';
+import { Layers, MapPin, Activity, Settings, GitPullRequest, Server, LogOut, Users, ChevronDown, ChevronUp, Menu, X, LayoutDashboard, Upload } from 'lucide-react';
+import { reserveTarget } from './lib/reserveSelection';
 import { MapToolbar } from './components/MapToolbar';
 import { CreateNodeForm } from './components/CreateNodeForm';
 import { ElementPropertiesPanel } from './components/ElementPropertiesPanel';
@@ -119,6 +123,9 @@ function markerShape(el: NetworkElement): React.CSSProperties {
 
 function App() {
   const { user, loading, logout, serverOffline, retryConnection } = useAuth();
+  const [slackBox, setSlackBox] = useState<NetworkElement | null>(null);
+  const [boxSlacks, setBoxSlacks] = useState<BoxSlack[]>([]);
+  const slackRequest = useRef(0);
   const [activeTab, setActiveTab] = useState('map');
   const [activeTool, setActiveTool] = useState('select');
   const [mapClickCoord, setMapClickCoord] = useState<{lng: number, lat: number, x: number, y: number, cableId?: string} | null>(null);
@@ -129,10 +136,13 @@ function App() {
   const [preloadBoxId, setPreloadBoxId] = useState<string | null>(null);
   const [preloadKind, setPreloadKind] = useState<ElementKind | null>(null);
   const [preloadFiberId, setPreloadFiberId] = useState<string | null>(null);
+  // Último dispositivo abierto en el Editor de Conexiones o en Trazabilidad, para volver a él.
+  const [workDevice, setWorkDevice] = useState<{ id: string; kind: ElementKind } | null>(null);
   const [elements, setElements] = useState<NetworkElement[]>([]);
   const [poles, setPoles] = useState<ImportedPole[]>([]);
   const [cables, setCables] = useState<FiberRecord[]>([]);
-  const [cablePoints, setCablePoints] = useState<RoutePoint[]>([]);
+  const cableHistory = useHistory<RoutePoint[]>([]);
+  const { value: cablePoints, set: setCablePoints } = cableHistory;
   const [cableCursor, setCableCursor] = useState<{ lat: number; lng: number } | null>(null);
   // Poste o dispositivo al que se imantaría un clic en este momento (se dibuja como un anillo).
   const [snapHover, setSnapHover] = useState<{ lat: number; lng: number } | null>(null);
@@ -141,7 +151,8 @@ function App() {
   const [fiberCount, setFiberCount] = useState(12);
   // El color de la fibra siempre es el estándar de su cantidad de hilos.
   const fiberColor = defaultFiberColor(fiberCount);
-  const [pathEdit, setPathEdit] = useState<PathEdit | null>(null);
+  const pathHistory = useHistory<PathEdit | null>(null);
+  const { value: pathEdit, set: setPathEdit } = pathHistory;
   const [pathError, setPathError] = useState<string | null>(null);
   const [savingRoute, setSavingRoute] = useState(false);
   // El servidor dejó de responder mientras se usaba la app: se avisa y se reintenta solo.
@@ -161,6 +172,7 @@ function App() {
   // Posición de un vértice antes de arrastrarlo, para devolverlo ahí si se suelta lejos de un poste.
   const pathDragOrigin = useRef<{ lat: number; lng: number } | null>(null);
 
+  const isReserving = activeTool === 'reserve';
   const isTracing = activeTool === 'add-cable';
   const placingKind = TOOL_KIND[activeTool] ?? null;
   // Con estas herramientas los clics se imantan a los postes, así que se dibujan aunque estén ocultos en Ajustes.
@@ -183,9 +195,18 @@ function App() {
     else console.error(`Error fetching ${label}:`, error);
   };
 
+  const fetchSlacks = async () => {
+    const request = ++slackRequest.current;
+    try {
+      const records = await apiList<BoxSlack>('/boxes/slacks', 'No se pudieron cargar las reservas');
+      if (request === slackRequest.current) setBoxSlacks(records);
+    } catch (error) { noteFailure('cable reserves', error); }
+  };
+
   const fetchNetwork = async () => {
     try {
       setElements(await fetchElements());
+      void fetchSlacks();
       setConnectionLost(false);
       setConnectionNoticeClosed(false);
     } catch (error) {
@@ -196,6 +217,7 @@ function App() {
   const fetchCables = async () => {
     try {
       setCables(await apiList<FiberRecord>('/cables', 'No se pudieron cargar las fibras'));
+      void fetchSlacks();
       setConnectionLost(false);
     } catch (error) {
       noteFailure('cables', error);
@@ -326,10 +348,12 @@ function App() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (pathEdit) {
-        setPathEdit(null);
+        pathHistory.reset(null);
         setPathError(null);
+      } else if (activeTool === 'reserve') {
+        setActiveTool('select');
       } else if (activeTool === 'add-cable') {
-        setCablePoints([]);
+        cableHistory.reset([]);
         setCableCursor(null);
         setActiveTool('select');
       } else if (mapClickCoord) {
@@ -344,6 +368,25 @@ function App() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [activeTool, mapClickCoord, selectedElement, sidebarOpen, pathEdit]);
 
+  useEffect(() => {
+    if (!user) return;
+    const onHistoryKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (savingRoute || (!isTracing && !pathEdit) || target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault();
+      const history = pathEdit ? pathHistory : cableHistory;
+      if (key === 'y' || event.shiftKey) history.redo(); else history.undo();
+      setPathError(null);
+      setMapHint(null);
+      setCableCursor(null);
+    };
+    window.addEventListener('keydown', onHistoryKey);
+    return () => window.removeEventListener('keydown', onHistoryKey);
+  });
+
   if (serverOffline && !user) {
     return <ServerOfflineScreen onRetry={retryConnection} />;
   }
@@ -357,6 +400,7 @@ function App() {
   }
 
   const addCablePoint = (point: RoutePoint) => {
+    if (savingRoute) return;
     setCablePoints((prev) => [...prev, point]);
   };
 
@@ -414,15 +458,17 @@ function App() {
     setActiveTool('select');
     setPathError(null);
     const original = cable.path.map(({ lat, lng }) => ({ lat, lng }));
-    setPathEdit({ cableId, code: cable.code, color: cableColor(cable), points: original, original });
+    pathHistory.reset({ cableId, code: cable.code, color: cableColor(cable), points: original, original });
   };
 
   const cancelPathEdit = () => {
-    setPathEdit(null);
+    if (savingRoute) return;
+    pathHistory.reset(null);
     setPathError(null);
   };
 
   const restorePathEdit = () => {
+    if (savingRoute) return;
     setPathEdit((prev) => (prev ? { ...prev, points: prev.original.map((p) => ({ ...p })) } : prev));
     setPathError(null);
   };
@@ -433,7 +479,7 @@ function App() {
     if (preferences.confirmDestructiveActions && !window.confirm(`¿Eliminar la fibra ${pathEdit.code}? Se quitará del mapa junto con sus conexiones con dispositivos.`)) return;
     try {
       await readJson(await apiFetch(`/cables/${pathEdit.cableId}`, { method: 'DELETE' }), 'No se pudo eliminar la fibra');
-      setPathEdit(null);
+      pathHistory.reset(null);
       setPathError(null);
       fetchCables();
     } catch (error) {
@@ -443,20 +489,24 @@ function App() {
 
   // Borra todo el trazado en curso para empezar de nuevo sin salir de la herramienta.
   const handleClearCable = () => {
+    if (savingRoute) return;
     setCablePoints([]);
     setCableCursor(null);
   };
 
   const movePathPoint = (index: number, lat: number, lng: number) => {
+    if (savingRoute) return;
     setPathEdit((prev) => (prev ? { ...prev, points: prev.points.map((p, i) => (i === index ? { lat, lng } : p)) } : prev));
   };
 
   const removePathPoint = (index: number) => {
+    if (savingRoute) return;
     setPathEdit((prev) => (prev && prev.points.length > 2 ? { ...prev, points: prev.points.filter((_, i) => i !== index) } : prev));
   };
 
   // Clic sobre la línea (a menos de unos píxeles): agrega un punto de giro en ese tramo.
   const insertPathPoint = (lat: number, lng: number) => {
+    if (savingRoute) return;
     const map = mapRef.current;
     if (!map || !pathEdit) return;
     const click = map.project([lng, lat]);
@@ -479,8 +529,18 @@ function App() {
     });
   };
 
+  const validateRoute = (points: { lat: number; lng: number }[]) => {
+    if (points.length < 2) return 'Agrega al menos dos puntos para trazar la fibra.';
+    if (points.some(p => !Number.isFinite(p.lat) || !Number.isFinite(p.lng) || Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180)) return 'El trazado contiene coordenadas inválidas.';
+    if (points.some((p, i) => i > 0 && p.lat === points[i - 1].lat && p.lng === points[i - 1].lng)) return 'Hay puntos consecutivos repetidos. Mueve o elimina el punto duplicado.';
+    if (!elements.some(e => Math.abs(e.lat - points[0].lat) < 0.000018 && Math.abs(e.lng - points[0].lng) < 0.000018)) return 'La fibra debe empezar en el centro de un ODF, una manga o una NAP.';
+    return null;
+  };
+
   const savePathEdit = async () => {
-    if (!pathEdit) return;
+    if (!pathEdit || savingRoute) return;
+    const error = validateRoute(pathEdit.points);
+    if (error) { setPathError(error); return; }
     setSavingRoute(true);
     setPathError(null);
     try {
@@ -490,7 +550,7 @@ function App() {
       });
       await readJson(res, 'No se pudo guardar el nuevo trazado');
       const cableId = pathEdit.cableId;
-      setPathEdit(null);
+      pathHistory.reset(null);
       await fetchCables();
       // Se muestra el inspector para revisar a qué dispositivos quedó conectada tras el cambio.
       setSelectedCable({ id: cableId });
@@ -501,7 +561,22 @@ function App() {
     }
   };
 
+  const selectMapTool = (tool: string) => {
+    if (savingRoute) return;
+    setMapClickCoord(null);
+    setSelectedElement(null);
+    setSelectedCable(null);
+    setMapHint(null);
+    setSnapHover(null);
+    pathHistory.reset(null);
+    setPathError(null);
+    cableHistory.reset([]);
+    setCableCursor(null);
+    setActiveTool(tool === 'reserve' && isReserving ? 'select' : tool);
+  };
+
   const handleMapClick = (e: any) => {
+    if (reserveTarget(activeTool, null) === null) return;
     // In trace mode the primary mouse button is the drawing action. Dragging with it is
     // disabled on the map, so a confirmed click can never accidentally pan the route.
     if (isTracing) {
@@ -593,17 +668,20 @@ function App() {
   };
 
   const handleUndoCablePoint = () => {
-    setCablePoints((prev) => prev.slice(0, -1));
+    cableHistory.undo();
   };
 
   const handleCancelCable = () => {
-    setCablePoints([]);
+    if (savingRoute) return;
+    cableHistory.reset([]);
     setCableCursor(null);
     setActiveTool('select');
   };
 
   const handleFinishRoute = async () => {
-    if (cablePoints.length < 2) return;
+    if (savingRoute) return;
+    const error = validateRoute(cablePoints);
+    if (error) { setMapHint(error); return; }
     setSavingRoute(true);
     try {
       const res = await apiFetch('/cables', {
@@ -614,7 +692,7 @@ function App() {
         }),
       });
       const created = await readJson(res, 'No se pudo guardar la fibra');
-      setCablePoints([]);
+      cableHistory.reset([]);
       setCableCursor(null);
       setActiveTool('select');
       await fetchCables();
@@ -675,6 +753,18 @@ function App() {
   // On narrow screens the sidebar is an off-canvas drawer; picking a section should close
   // it automatically so the user immediately sees the content instead of an empty drawer.
   const handleSelectTab = (tab: string) => {
+    // El Editor de Conexiones y Trazabilidad se abren con el elemento elegido en el mapa o, si no hay
+    // ninguno, con el último que se usó en cualquiera de las dos secciones.
+    if (tab !== activeTab && (tab === 'box-editor' || tab === 'trace')) {
+      const fits = (kind: ElementKind) => tab === 'trace' || kind !== 'ODF';
+      const device = selectedElement && fits(selectedElement.kind)
+        ? { id: selectedElement.id, kind: selectedElement.kind }
+        : workDevice && fits(workDevice.kind) ? workDevice : null;
+      if (device) {
+        setPreloadBoxId(device.id);
+        setPreloadKind(device.kind);
+      }
+    }
     setActiveTab(tab);
     setSidebarOpen(false);
   };
@@ -755,6 +845,22 @@ function App() {
             <Users className="nav-icon" aria-hidden="true" />
             <span>Clientes</span>
           </button>
+          <button
+            className={`nav-item ${activeTab === 'box-editor' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('box-editor')}
+            aria-current={activeTab === 'box-editor' ? 'page' : undefined}
+          >
+            <GitPullRequest className="nav-icon" aria-hidden="true" />
+            <span>Editor de Conexiones</span>
+          </button>
+          <button
+            className={`nav-item ${activeTab === 'trace' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('trace')}
+            aria-current={activeTab === 'trace' ? 'page' : undefined}
+          >
+            <Layers className="nav-icon" aria-hidden="true" />
+            <span>Trazabilidad</span>
+          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -823,7 +929,7 @@ function App() {
                 setPreferences({ ...DEFAULT_PREFERENCES, ...body });
               }} />
 
-              <MapToolbar activeTool={activeTool} onToolSelect={setActiveTool} />
+              <MapToolbar activeTool={activeTool} onToolSelect={selectMapTool} />
 
               {elements.map((el) => (
                 <Marker
@@ -833,6 +939,11 @@ function App() {
                   anchor="center"
                   onClick={(e) => {
                     e.originalEvent.stopPropagation();
+                    const target = reserveTarget(activeTool, el);
+                    if (target !== undefined) {
+                      if (target) { setSlackBox(target); setActiveTool('select'); }
+                      return;
+                    }
                     if (isTracing) {
                       addCablePoint({ lat: el.lat, lng: el.lng, ref: { type: el.kind, id: el.id } });
                       return;
@@ -842,14 +953,24 @@ function App() {
                     setActiveTool('select');
                   }}
                 >
-                  <div
+                  <button
+                    type="button"
+                    className={'network-marker ' + (isReserving ? (reserveTarget(activeTool, el) ? 'reserve-eligible' : 'reserve-ineligible') : '')}
+                    aria-label={(isReserving && reserveTarget(activeTool, el) ? 'Abrir reservas de ' : '') + el.code}
+                    disabled={isReserving && !reserveTarget(activeTool, el)}
                     style={{
                       ...markerShape(el),
                       backgroundColor: elementColor(el),
-                      cursor: isTracing ? 'crosshair' : 'pointer',
+                      cursor: isReserving && !reserveTarget(activeTool, el) ? 'not-allowed' : isTracing ? 'crosshair' : 'pointer',
                     }}
                     title={`${el.code} (${ELEMENT_LABELS[el.kind]})`}
                   />
+                </Marker>
+              ))}
+
+              {!isTracing && !pathEdit && elements.filter(el => (el.kind === 'NAP' || el.kind === 'MANGA') && boxSlacks.some(record => record.boxId === el.id)).map(el => (
+                <Marker key={`slack-${el.id}`} longitude={el.lng} latitude={el.lat} anchor="center" offset={[23, -15]}>
+                  <button type="button" className="slack-marker" title={`Reservas de cable de ${el.code}`} aria-label={`Ver reservas de cable de ${el.code}`} onClick={event => { event.stopPropagation(); setSlackBox(el); if (isReserving) setActiveTool('select'); }}><InfinityIcon size={21} aria-hidden="true" /></button>
                 </Marker>
               ))}
 
@@ -1060,6 +1181,7 @@ function App() {
                   onOpenEditor={() => handleOpenBoxEditor(selectedElement)}
                   onEdit={() => setEditingElement(selectedElement)}
                   onDelete={() => handleDeleteElement(selectedElement)}
+                  onViewSlacks={() => setSlackBox(selectedElement)}
                   onViewConnections={() => handleViewConnections(selectedElement)}
                   onViewConnectionsTable={() => setConnectionsTableTarget({ kind: selectedElement.kind, id: selectedElement.id })}
                 />
@@ -1067,6 +1189,12 @@ function App() {
 
             </Map>
 
+            {isReserving && (
+              <div className="map-hint reserve-guidance" role="status">
+                <span>Reserva: selecciona una caja NAP o manga resaltada. Solo estas estructuras admiten reservas.</span>
+                <button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button>
+              </div>
+            )}
             {mapHint ? (
               <DismissibleAlert className="map-hint map-hint-warning" onClose={() => setMapHint(null)}>{mapHint}</DismissibleAlert>
             ) : (
@@ -1088,6 +1216,7 @@ function App() {
                   automáticamente con una configuración por defecto, que podrás cambiar después; uno por el que la línea solo pase cerca,
                   sin haberle hecho clic, no se conecta. Mantén y arrastra el botón <strong>derecho</strong> para mover el mapa.
                 </p>
+                <p className="muted">Ctrl+Z: deshacer · Ctrl+Mayús+Z o Ctrl+Y: rehacer</p>
                 <p className="muted" aria-live="polite">{cablePoints.length} punto(s) agregado(s)</p>
                 {cablePoints.length > 0 && !cablePoints[0].ref && (
                   <p className="trace-warning" role="alert">El primer punto debe estar en el centro de un dispositivo.</p>
@@ -1111,20 +1240,21 @@ function App() {
                   <button
                     className="btn-secondary"
                     onClick={handleUndoCablePoint}
-                    disabled={cablePoints.length === 0}
+                    disabled={!cableHistory.canUndo || savingRoute}
                     aria-label="Deshacer el último punto agregado"
                   >
-                    Deshacer punto
+                    Deshacer
                   </button>
+                  <button className="btn-secondary" onClick={cableHistory.redo} disabled={!cableHistory.canRedo || savingRoute}>Rehacer</button>
                   <button
                     className="btn-secondary"
                     onClick={handleClearCable}
-                    disabled={cablePoints.length === 0}
+                    disabled={cablePoints.length === 0 || savingRoute}
                     aria-label="Borrar todos los puntos y empezar de nuevo"
                   >
                     Borrar todo
                   </button>
-                  <button className="btn-secondary" onClick={handleCancelCable} aria-label="Cancelar el trazado de la fibra">
+                  <button className="btn-secondary" onClick={handleCancelCable} disabled={savingRoute} aria-label="Cancelar el trazado de la fibra">
                     Cancelar
                   </button>
                   <button
@@ -1147,14 +1277,17 @@ function App() {
                   centro de un dispositivo): si lo sueltas lejos de uno vuelve a donde estaba. La fibra debe seguir
                   empezando en el centro de un ODF, una manga o una caja NAP (un ODF solo se conecta con mangas).
                 </p>
+                <p className="muted">Ctrl+Z: deshacer · Ctrl+Mayús+Z o Ctrl+Y: rehacer</p>
                 <p className="muted" aria-live="polite">{pathEdit.points.length} punto(s)</p>
                 {pathError && <DismissibleAlert className="trace-warning" onClose={() => setPathError(null)}>{pathError}</DismissibleAlert>}
                 <div className="cable-draw-actions">
+                  <button className="btn-secondary" onClick={pathHistory.undo} disabled={!pathHistory.canUndo || savingRoute}>Deshacer</button>
+                  <button className="btn-secondary" onClick={pathHistory.redo} disabled={!pathHistory.canRedo || savingRoute}>Rehacer</button>
                   <button className="btn-secondary" onClick={restorePathEdit} disabled={savingRoute}>Descartar cambios</button>
                   <button className="btn-secondary cable-delete-inline" onClick={deletePathCable} disabled={savingRoute}>Eliminar fibra</button>
                 </div>
                 <div className="cable-draw-actions">
-                  <button className="btn-secondary" onClick={cancelPathEdit}>Cancelar</button>
+                  <button className="btn-secondary" onClick={cancelPathEdit} disabled={savingRoute}>Cancelar</button>
                   <button className="btn-primary" onClick={savePathEdit} disabled={savingRoute}>
                     {savingRoute ? 'Guardando...' : 'Guardar trazado'}
                   </button>
@@ -1186,6 +1319,9 @@ function App() {
                     ))}
                     <div className="legend-item">
                       <span style={{ ...markerShape({ kind: 'NAP' } as NetworkElement), backgroundColor: ELEMENT_COLORS.NAP, display: 'inline-block' }}></span> Caja NAP
+                    </div>
+                    <div className="legend-item">
+                      <span className="slack-marker" style={{ cursor: 'default', flexShrink: 0 }} aria-hidden="true"><InfinityIcon size={14} /></span> Reserva
                     </div>
                     <div className="legend-item">
                       <span className="pole-marker pole-marker-legend" aria-hidden="true"></span> Poste importado (se ve al acercar el zoom)
@@ -1230,7 +1366,11 @@ function App() {
         )}
 
         {activeTab === 'box-editor' && (
-          <BoxEditorPage initialBoxId={preloadBoxId} onConsumeInitialBoxId={() => setPreloadBoxId(null)} />
+          <BoxEditorPage
+            initialBoxId={preloadBoxId}
+            onConsumeInitialBoxId={() => { setPreloadBoxId(null); setPreloadKind(null); }}
+            onBoxOpened={(id, kind) => setWorkDevice({ id, kind })}
+          />
         )}
 
         {activeTab === 'trace' && (
@@ -1259,6 +1399,7 @@ function App() {
           onTrace={(fiberId) => openTrace(connectionsTableTarget.kind, connectionsTableTarget.id, fiberId)} />
       )}
 
+      {slackBox && <BoxSlackModal key={slackBox.id} box={slackBox} canManage={user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR')} onClose={() => setSlackBox(null)} onChanged={fetchSlacks} />}
       {editingElement && (
         <EditEntityModal
           title={`Editar ${ELEMENT_LABELS[editingElement.kind]}: ${editingElement.name || editingElement.code}`}
