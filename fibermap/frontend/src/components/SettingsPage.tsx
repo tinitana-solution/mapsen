@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Eye, MapPinned, Save, ShieldCheck } from 'lucide-react';
+import { Eye, Layers, MapPinned, Save, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { BASE_MAP_OPTIONS, type BaseMapId } from '../lib/baseMaps';
 import './SettingsPage.css';
 import DismissibleAlert from './DismissibleAlert';
 
@@ -8,6 +9,7 @@ export interface AppPreferences {
   showLegend: boolean;
   showImportedPoles: boolean;
   confirmDestructiveActions: boolean;
+  defaultBaseMap: BaseMapId;
 }
 
 interface SettingsPageProps {
@@ -47,7 +49,10 @@ export default function SettingsPage({ user, preferences, onPreferencesSaved }: 
     <header className="panel-header"><h2>Ajustes</h2><p>Personaliza cómo trabajas con FiberMap. Las preferencias se guardan en tu cuenta.</p></header>
     <div className="settings-layout">
       <section className="settings-card settings-account"><h3>Cuenta activa</h3><dl><div><dt>Nombre</dt><dd>{user.name || 'Usuario FiberMap'}</dd></div><div><dt>Correo</dt><dd>{user.email}</dd></div><div><dt>Rol</dt><dd>{user.roles.join(', ') || 'Sin rol asignado'}</dd></div></dl></section>
-      <section className="settings-card"><h3>Visualización y seguridad</h3><div className="settings-options">{optionCopy.map(({ key, icon: Icon, title, detail }) => <label className="settings-option" key={key}><Icon size={20} aria-hidden="true" /><span><strong>{title}</strong><small>{detail}</small></span><input type="checkbox" checked={draft[key]} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.checked }))} aria-label={title} /></label>)}</div></section>
+      <section className="settings-card"><h3>Mapa, visualización y seguridad</h3><div className="settings-options">
+        <label className="settings-option settings-select-option"><Layers size={20} aria-hidden="true" /><span><strong>Mapa base predeterminado</strong><small>Se abrirá con esta capa cada vez que inicies sesión.</small></span><select value={draft.defaultBaseMap} onChange={(event) => setDraft((current) => ({ ...current, defaultBaseMap: event.target.value as BaseMapId }))} aria-label="Mapa base predeterminado">{BASE_MAP_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+        <p className="settings-provider-note">{BASE_MAP_OPTIONS.find((option) => option.id === draft.defaultBaseMap)?.detail}</p>
+        {optionCopy.map(({ key, icon: Icon, title, detail }) => <label className="settings-option" key={key}><Icon size={20} aria-hidden="true" /><span><strong>{title}</strong><small>{detail}</small></span><input type="checkbox" checked={draft[key]} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.checked }))} aria-label={title} /></label>)}</div></section>
     </div>
     {error && <DismissibleAlert className="settings-feedback error" onClose={() => setError(null)}>{error}</DismissibleAlert>}
     {message && <DismissibleAlert className="settings-feedback success" role="status" onClose={() => setMessage(null)}>{message}</DismissibleAlert>}

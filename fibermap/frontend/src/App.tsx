@@ -25,6 +25,7 @@ import { nearestPole } from './lib/poleSnap';
 import EditEntityModal from './components/EditEntityModal';
 import { useAuth } from './context/AuthContext';
 import { apiFetch, apiList, isConnectionError } from './lib/api';
+import { DEFAULT_BASE_MAP, baseMapStyle } from './lib/baseMaps';
 import {
   ELEMENT_COLORS,
   ELEMENT_LABELS,
@@ -64,6 +65,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   showLegend: false,
   showImportedPoles: true,
   confirmDestructiveActions: true,
+  defaultBaseMap: DEFAULT_BASE_MAP,
 };
 
 interface RoutePoint {
@@ -112,32 +114,6 @@ function markerShape(el: NetworkElement): React.CSSProperties {
       return { ...base, width: 18, height: 12, borderRadius: 4 };
   }
 }
-
-// Defined once, outside the component: react-map-gl replaces the ENTIRE map style whenever
-// this object's reference changes. An inline literal here would be recreated on every
-// render — including every mousemove while tracing a cable — wiping out the cable line
-// layers before the browser ever got to paint them. Only the dots (plain DOM markers,
-// unrelated to the style) would survive that, matching exactly what was reported.
-const BASE_MAP_STYLE: maplibregl.StyleSpecification = {
-  version: 8,
-  sources: {
-    'osm-tiles': {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '&copy; OpenStreetMap contributors',
-    },
-  },
-  layers: [
-    {
-      id: 'osm-tiles-layer',
-      type: 'raster',
-      source: 'osm-tiles',
-      minzoom: 0,
-      maxzoom: 22,
-    },
-  ],
-};
 
 function App() {
   const { user, loading, logout, serverOffline, retryConnection } = useAuth();
@@ -821,7 +797,7 @@ function App() {
                 zoom: 12
               }}
               style={{ width: '100%', height: '100%' }}
-              mapStyle={BASE_MAP_STYLE}
+              mapStyle={baseMapStyle(preferences.defaultBaseMap)}
               onClick={handleMapClick}
               onContextMenu={handleMapContextMenu}
               onMouseDown={handleMapMouseDown}
@@ -831,7 +807,7 @@ function App() {
               cursor={isTracing ? 'crosshair' : pathEdit ? 'copy' : undefined}
               dragPan={!isTracing}
               dragRotate={!isTracing}
-              interactiveLayerIds={['osm-tiles-layer', ...cables.flatMap((cable) => [`cable-layer-${cable.id}`, `cable-hit-${cable.id}`])]}
+              interactiveLayerIds={cables.flatMap((cable) => [`cable-layer-${cable.id}`, `cable-hit-${cable.id}`])}
             >
               <NavigationControl position="top-right" />
               <ScaleControl position="bottom-right" unit="metric" maxWidth={110} />

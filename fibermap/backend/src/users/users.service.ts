@@ -25,13 +25,17 @@ export type UserPreferences = {
   showLegend: boolean;
   showImportedPoles: boolean;
   confirmDestructiveActions: boolean;
+  defaultBaseMap: 'openstreetmap' | 'openfreemap-bright' | 'openfreemap-dark' | 'esri-satellite';
 };
 
 const DEFAULT_PREFERENCES: UserPreferences = {
   showLegend: false,
   showImportedPoles: true,
   confirmDestructiveActions: true,
+  defaultBaseMap: 'openstreetmap',
 };
+
+const BASE_MAP_IDS = new Set<UserPreferences['defaultBaseMap']>(['openstreetmap', 'openfreemap-bright', 'openfreemap-dark', 'esri-satellite']);
 
 @Injectable()
 export class UsersService {
@@ -110,7 +114,13 @@ export class UsersService {
     const saved = user.preferences && typeof user.preferences === 'object' && !Array.isArray(user.preferences)
       ? user.preferences as Partial<UserPreferences>
       : {};
-    return { ...DEFAULT_PREFERENCES, ...saved };
+    return {
+      ...DEFAULT_PREFERENCES,
+      ...saved,
+      defaultBaseMap: BASE_MAP_IDS.has(saved.defaultBaseMap as UserPreferences['defaultBaseMap'])
+        ? saved.defaultBaseMap as UserPreferences['defaultBaseMap']
+        : DEFAULT_PREFERENCES.defaultBaseMap,
+    };
   }
 
   async updatePreferences(id: string, changes: Partial<UserPreferences>): Promise<UserPreferences> {
