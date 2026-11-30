@@ -1,15 +1,13 @@
 import { useEffect, useId, useRef } from 'react';
-import { X, Edit, GitPullRequest, Link as LinkIcon, Table2, Trash2, Infinity as InfinityIcon } from 'lucide-react';
-import { ELEMENT_LABELS, MANGA_TYPE_LABELS, describeElement, hasInterior, type NetworkElement } from '../lib/network';
+import { X, Edit, Table2, Trash2, Infinity as InfinityIcon } from 'lucide-react';
+import { ELEMENT_LABELS, MANGA_TYPE_LABELS, describeElement, type NetworkElement } from '../lib/network';
 import './ElementPropertiesPanel.css';
 
 interface ElementPropertiesPanelProps {
   element: NetworkElement | null;
   onClose: () => void;
-  onOpenEditor: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  onViewConnections: () => void;
   // Abre la tabla de conexiones del elemento (puerto · hilo · buffer · servicio): "Tabla de
   // puertos" en un ODF, "Tabla de conexiones" en una manga o caja NAP.
   onViewConnectionsTable?: () => void;
@@ -19,10 +17,8 @@ interface ElementPropertiesPanelProps {
 export function ElementPropertiesPanel({
   element,
   onClose,
-  onOpenEditor,
   onEdit,
   onDelete,
-  onViewConnections,
   onViewConnectionsTable,
   onViewSlacks,
 }: ElementPropertiesPanelProps) {
@@ -111,14 +107,6 @@ export function ElementPropertiesPanel({
             <Table2 size={16} aria-hidden="true" /> {element.kind === 'ODF' ? 'Tabla de puertos' : 'Tabla de conexiones'}
           </button>
         )}
-        {hasInterior(element) && (
-          <button className="action-btn primary" onClick={onOpenEditor} aria-label="Abrir editor de conexiones">
-            <GitPullRequest size={16} aria-hidden="true" /> Editor de conexiones
-          </button>
-        )}
-        <button className="action-btn" onClick={onViewConnections} aria-label="Ver trazabilidad del elemento">
-          <LinkIcon size={16} aria-hidden="true" /> Trazabilidad
-        </button>
         <button className="action-btn danger" onClick={onDelete} aria-label="Eliminar elemento">
           <Trash2 size={16} aria-hidden="true" /> Eliminar
         </button>
