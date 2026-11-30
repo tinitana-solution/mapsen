@@ -142,7 +142,7 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, onCl
           <>
             <div className="form-group">
               <label htmlFor={id('manga-type')}>Tipo de manga</label>
-              <select id={id('manga-type')} value={mangaType} onChange={(e) => setMangaType(e.target.value)}>
+              <select id={id('manga-type')} value={mangaType} disabled={!!cableId} onChange={(e) => setMangaType(e.target.value)}>
                 {MANGA_TYPES.map((t) => (
                   <option key={t.value} value={t.value}>{t.label}</option>
                 ))}

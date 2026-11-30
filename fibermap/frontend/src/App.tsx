@@ -66,6 +66,7 @@ const TOOL_KIND: Record<string, ElementKind> = {
   'add-odf': 'ODF',
   'add-manga': 'MANGA',
   'add-manga-empalme': 'MANGA',
+  'fiber-operation-sangrado': 'MANGA',
   'add-nap': 'NAP',
 };
 
@@ -135,7 +136,7 @@ function App() {
   const [mapClickCoord, setMapClickCoord] = useState<{lng: number, lat: number, x: number, y: number, cableId?: string} | null>(null);
   const [selectedElement, setSelectedElement] = useState<NetworkElement | null>(null);
   const [selectedCable, setSelectedCable] = useState<CableSelection | null>(null);
-  const [connectionsTableTarget, setConnectionsTableTarget] = useState<{ kind: ElementKind; id: string } | null>(null);
+  const [connectionsTableTarget, setConnectionsTableTarget] = useState<{ kind: ElementKind; id: string; integrationMode?: 'auto' | 'manual' } | null>(null);
   const [editingElement, setEditingElement] = useState<NetworkElement | null>(null);
   const [preloadBoxId, setPreloadBoxId] = useState<string | null>(null);
   const [preloadKind, setPreloadKind] = useState<ElementKind | null>(null);
@@ -359,7 +360,7 @@ function App() {
       if (pathEdit) {
         pathHistory.reset(null);
         setPathError(null);
-      } else if (activeTool === 'reserve') {
+      } else if (activeTool === 'reserve' || activeTool.startsWith('fiber-operation-integracion-') || (activeTool === 'fiber-operation-sangrado' && !mapClickCoord)) {
         setActiveTool('select');
       } else if (activeTool === 'add-cable') {
         cableHistory.reset([]);
@@ -613,6 +614,14 @@ function App() {
     }
 
     const cableId = e.features?.find((feature: any) => /^cable-(layer|hit)-/.test(feature.layer?.id ?? ''))?.properties?.cableId;
+    if (activeTool.startsWith('fiber-operation-integracion-')) {
+      setMapHint('Selecciona una manga de distribución para abrir su tabla de conexiones.');
+      return;
+    }
+    if (activeTool === 'fiber-operation-sangrado' && !cableId) {
+      setMapHint('Selecciona un tramo de fibra para colocar la manga de empalme.');
+      return;
+    }
     if (cableId && !placingKind) {
       setSelectedElement(null);
       setSelectedCable({ id: cableId });
@@ -623,7 +632,7 @@ function App() {
       let { lat, lng } = e.lngLat as { lat: number; lng: number };
       // El tipo de manga se elige en el formulario. Si no hay un poste cercano, el servidor valida
       // que se trate de una manga de empalme antes de guardar la ubicación.
-      if (placingKind !== 'ODF' && !(activeTool === 'add-manga-empalme' && cableId)) {
+      if (placingKind !== 'ODF' && !((activeTool === 'add-manga-empalme' || activeTool === 'fiber-operation-sangrado') && cableId)) {
         const pole = snapToPole(lat, lng);
         if (pole) {
           lat = pole.lat;
@@ -635,7 +644,7 @@ function App() {
       }
       setMapHint(null);
       const screen = mapRef.current?.project([lng, lat]) ?? e.point;
-      setMapClickCoord({ lng, lat, x: screen.x, y: screen.y, cableId: activeTool === 'add-manga-empalme' ? cableId : undefined });
+      setMapClickCoord({ lng, lat, x: screen.x, y: screen.y, cableId: activeTool === 'add-manga-empalme' || activeTool === 'fiber-operation-sangrado' ? cableId : undefined });
     } else if (activeTool === 'select') {
       setMapClickCoord(null);
     }
@@ -724,6 +733,7 @@ function App() {
     if (!mapClickCoord || !placingKind) return;
     // Errors propagate to the form, which shows them inline next to the fields.
     const created = await createElement(placingKind, values);
+    if (activeTool === 'fiber-operation-sangrado') setConnectionsTableTarget({ kind: 'MANGA', id: created.id });
     setSelectedElement(created);
     setMapClickCoord(null);
     setActiveTool('select');
@@ -932,6 +942,12 @@ function App() {
                   anchor="center"
                   onClick={(e) => {
                     e.originalEvent.stopPropagation();
+                    if (activeTool.startsWith('fiber-operation-integracion-')) {
+                      if (el.kind === 'MANGA' && el.raw?.mangaType === 'DISTRIBUCION') { setConnectionsTableTarget({ kind: 'MANGA', id: el.id, integrationMode: activeTool.endsWith('-auto') ? 'auto' : 'manual' }); setActiveTool('select'); setMapHint(null); }
+                      else setMapHint('Selecciona una manga de distribución para configurar sus splitters.');
+                      return;
+                    }
+                    if (activeTool === 'fiber-operation-sangrado') { setMapHint('Selecciona un tramo de fibra para colocar la manga de empalme.'); return; }
                     const target = reserveTarget(activeTool, el);
                     if (target !== undefined) {
                       if (target) { setSlackBox(target); setActiveTool('select'); }
@@ -1156,7 +1172,7 @@ function App() {
                   lng={mapClickCoord.lng}
                   lat={mapClickCoord.lat}
                   kind={placingKind}
-                  initialMangaType={activeTool === 'add-manga-empalme' ? 'EMPALME' : 'DISTRIBUCION'}
+                  initialMangaType={activeTool === 'add-manga-empalme' || activeTool === 'fiber-operation-sangrado' ? 'EMPALME' : 'DISTRIBUCION'}
                   cableId={mapClickCoord.cableId}
                   onClose={() => setMapClickCoord(null)}
                   onSave={handleSaveNode}
@@ -1182,12 +1198,15 @@ function App() {
                 <button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button>
               </div>
             )}
+            {activeTool.startsWith('fiber-operation-integracion-') && <div className="map-hint reserve-guidance" role="status"><span>Integración {activeTool.endsWith('-auto') ? 'automática' : 'manual'}: selecciona una manga de distribución.</span><button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button></div>}
             {mapHint ? (
               <DismissibleAlert className="map-hint map-hint-warning" onClose={() => setMapHint(null)}>{mapHint}</DismissibleAlert>
             ) : (
               (placingKind === 'NAP' || placingKind === 'MANGA') && (
                 <div className="map-hint" role="status">
-                  {placingKind === 'NAP'
+                  {activeTool === 'fiber-operation-sangrado'
+                    ? 'Preparar sangrado: selecciona un tramo de fibra para colocar una manga de empalme. El sangrado con splitter aún no está disponible.'
+                    : placingKind === 'NAP'
                     ? 'Caja NAP: haz clic sobre un poste (punto negro). Si no los ves, acércate.'
                     : 'Manga: haz clic donde va. Si hay un poste cerca se imanta a él; si no cabe en un poste, colócala al lado.'}
                 </div>
@@ -1384,7 +1403,7 @@ function App() {
       </main>
 
       {connectionsTableTarget && (
-        <ConnectionsTableModal elementKind={connectionsTableTarget.kind} elementId={connectionsTableTarget.id}
+        <ConnectionsTableModal elementKind={connectionsTableTarget.kind} elementId={connectionsTableTarget.id} integrationMode={connectionsTableTarget.integrationMode}
           onClose={() => setConnectionsTableTarget(null)}
           onTrace={(fiberId) => openTrace(connectionsTableTarget.kind, connectionsTableTarget.id, fiberId)} />
       )}

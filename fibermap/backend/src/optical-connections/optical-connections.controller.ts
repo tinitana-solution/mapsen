@@ -5,6 +5,7 @@ import { UpdateOpticalConnectionDto } from './dto/update-optical-connection.dto.
 import { CreateFiberLinkDto } from './dto/create-fiber-link.dto.js';
 import { CreateFiberSpliceDto } from './dto/create-fiber-splice.dto.js';
 import { CreateFiberSplitterRouteDto } from './dto/create-fiber-splitter-route.dto.js';
+import { CreateOrderedIntegrationDto } from './dto/create-ordered-integration.dto.js';
 
 @Controller('optical-connections')
 export class OpticalConnectionsController {
@@ -31,6 +32,11 @@ export class OpticalConnectionsController {
   @Post('fiber-splitter-route')
   createFiberSplitterRoute(@Body() dto: CreateFiberSplitterRouteDto) {
     return this.opticalConnectionsService.createFiberSplitterRoute(dto);
+  }
+
+  @Post('ordered-integration')
+  orderedIntegration(@Body() dto: CreateOrderedIntegrationDto) {
+    return this.opticalConnectionsService.createOrderedIntegration(dto);
   }
 
   @Get()
