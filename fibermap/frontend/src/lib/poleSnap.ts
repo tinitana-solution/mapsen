@@ -1,4 +1,5 @@
 export interface PolePoint {
+  id?: string;
   lat: number;
   lng: number;
   code: string;

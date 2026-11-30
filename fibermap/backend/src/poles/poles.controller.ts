@@ -1,10 +1,13 @@
-import { BadRequestException, Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ImportPolesDto } from './dto/import-poles.dto.js';
 import { PolesService } from './poles.service.js';
+import { PoleSlacksService } from './pole-slacks.service.js';
+import { CreateBoxSlackDto, UpdateBoxSlackDto } from '../boxes/dto/box-slack.dto.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
 
 @Controller('poles')
 export class PolesController {
-  constructor(private readonly polesService: PolesService) {}
+  constructor(private readonly polesService: PolesService, private readonly slacks: PoleSlacksService) {}
 
   // GET /poles?west=&south=&east=&north=&limit=  (todos los parámetros son opcionales)
   @Get()
@@ -33,6 +36,21 @@ export class PolesController {
 
   @Get('count')
   count() { return this.polesService.count(); }
+
+  @Get('slacks')
+  mapSlacks() { return this.slacks.map(); }
+
+  @Get(':id/slacks')
+  listSlacks(@Param('id') id: string) { return this.slacks.list(id); }
+
+  @Roles('ADMIN', 'OPERATOR') @Post(':id/slacks')
+  createSlack(@Param('id') id: string, @Body() dto: CreateBoxSlackDto) { return this.slacks.create(id, dto); }
+
+  @Roles('ADMIN', 'OPERATOR') @Patch(':id/slacks/:slackId')
+  updateSlack(@Param('id') id: string, @Param('slackId') slackId: string, @Body() dto: UpdateBoxSlackDto) { return this.slacks.update(id, slackId, dto); }
+
+  @Roles('ADMIN', 'OPERATOR') @Delete(':id/slacks/:slackId')
+  removeSlack(@Param('id') id: string, @Param('slackId') slackId: string) { return this.slacks.remove(id, slackId); }
 
   @Post('import')
   importFromKmz(@Body() dto: ImportPolesDto) { return this.polesService.importFromKmz(dto); }

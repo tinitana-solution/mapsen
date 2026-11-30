@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import { fiberColorHex, fiberColorLabel, serviceText, textOnColor } from '../lib/fiberColors';
 import './FiberTable.css';
+import { FiberDescriptionInput } from './FiberContinuityBoard';
 
 export interface FiberTableRow {
   id: string;
@@ -10,6 +11,7 @@ export interface FiberTableRow {
   color: string;
   status: string;
   service?: string | null;
+  description?: string | null;
   // Solo en la hoja de conexiones: puertos del dispositivo a los que entra este hilo.
   links?: string[];
 }
@@ -30,11 +32,13 @@ interface FiberTableProps {
   // Hilo seleccionado (la tabla es interactiva si recibe onSelectRow; el detalle lo muestra quien la usa).
   selectedId?: string | null;
   onSelectRow?: (row: FiberTableRow) => void;
+  onSaveDescription?: (fiber: FiberTableRow, description: string) => Promise<void>;
+  busy?: boolean;
 }
 
 // Tabla de hilos como la hoja de empalme: Hilo (con su color), Buffer (una celda por buffer, con su
 // color) y Servicio (con el color del hilo). Con `deviceName` suma las columnas Puerto y ODF.
-export default function FiberTable({ caption, buffers, deviceName, showLinks = false, selectedId = null, onSelectRow }: FiberTableProps) {
+export default function FiberTable({ caption, buffers, deviceName, showLinks = false, selectedId = null, onSelectRow, onSaveDescription, busy = false }: FiberTableProps) {
   const withPorts = deviceName !== undefined;
   const totalRows = buffers.reduce((sum, buffer) => sum + buffer.rows.length, 0);
   let firstRowDone = false;
@@ -50,6 +54,7 @@ export default function FiberTable({ caption, buffers, deviceName, showLinks = f
             <th scope="col">Hilo</th>
             <th scope="col">Buffer</th>
             <th scope="col">Servicio</th>
+            {onSaveDescription && <th scope="col">Descripción</th>}
             {showLinks && <th scope="col">Puerto</th>}
           </tr>
         </thead>
@@ -105,6 +110,7 @@ export default function FiberTable({ caption, buffers, deviceName, showLinks = f
                       <td className="fiber-table-service" style={hiloStyle} title={row.status}>
                         {service}
                       </td>
+                      {onSaveDescription && <td><FiberDescriptionInput fiber={{ ...row, service: row.service ?? null }} disabled={busy} onSave={onSaveDescription} /></td>}
                       {showLinks && (
                         <td className={`fiber-table-link${row.links?.length ? '' : ' is-empty'}`}>
                           {row.links?.length ? row.links.join(' · ') : '—'}
