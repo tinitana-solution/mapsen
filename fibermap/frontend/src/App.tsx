@@ -25,8 +25,10 @@ import DismissibleAlert from './components/DismissibleAlert';
 import DrawPanel from './components/DrawPanel';
 import MapScaleIndicator from './components/MapScaleIndicator';
 import MapLayerControl from './components/MapLayerControl';
+import MapDirectionControl from './components/MapDirectionControl';
 import { POLE_MIN_ZOOM } from './lib/mapZoom';
 import { nearestPole } from './lib/poleSnap';
+import { separateCableSegments } from './lib/cableSeparation';
 import EditEntityModal from './components/EditEntityModal';
 import { useAuth } from './context/AuthContext';
 import { apiFetch, apiList, isConnectionError } from './lib/api';
@@ -124,6 +126,8 @@ function markerShape(el: NetworkElement): React.CSSProperties {
 function App() {
   const { user, loading, logout, serverOffline, retryConnection } = useAuth();
   const [slackBox, setSlackBox] = useState<NetworkElement | null>(null);
+  const [slackPole, setSlackPole] = useState<ImportedPole | null>(null);
+  const [poleSlacks, setPoleSlacks] = useState<ImportedPole[]>([]);
   const [boxSlacks, setBoxSlacks] = useState<BoxSlack[]>([]);
   const slackRequest = useRef(0);
   const [activeTab, setActiveTab] = useState('map');
@@ -174,9 +178,13 @@ function App() {
 
   const isReserving = activeTool === 'reserve';
   const isTracing = activeTool === 'add-cable';
+  const separatedCables = useMemo(() => separateCableSegments([
+    ...cables.filter(cable => cable.path?.length >= 2).map(cable => ({ id: cable.id, path: cable.path })),
+    ...(isTracing && cablePoints.length >= 2 ? [{ id: '__draft__', path: cablePoints }] : []),
+  ]), [cables, cablePoints, isTracing]);
   const placingKind = TOOL_KIND[activeTool] ?? null;
   // Con estas herramientas los clics se imantan a los postes, así que se dibujan aunque estén ocultos en Ajustes.
-  const snappingPoles = isTracing || !!pathEdit || placingKind === 'NAP' || placingKind === 'MANGA';
+  const snappingPoles = isTracing || isReserving || !!pathEdit || placingKind === 'NAP' || placingKind === 'MANGA';
 
   useEffect(() => {
     if (!isTracing) {
@@ -198,8 +206,8 @@ function App() {
   const fetchSlacks = async () => {
     const request = ++slackRequest.current;
     try {
-      const records = await apiList<BoxSlack>('/boxes/slacks', 'No se pudieron cargar las reservas');
-      if (request === slackRequest.current) setBoxSlacks(records);
+      const [records, poleRecords] = await Promise.all([apiList<BoxSlack>('/boxes/slacks', 'No se pudieron cargar las reservas'), apiList<ImportedPole>('/poles/slacks', 'No se pudieron cargar las reservas de postes')]);
+      if (request === slackRequest.current) { setBoxSlacks(records); setPoleSlacks(poleRecords); }
     } catch (error) { noteFailure('cable reserves', error); }
   };
 
@@ -259,7 +267,7 @@ function App() {
 
   // Coordenadas numéricas de los postes cargados, para imantar los clics sin convertir texto cada vez.
   const poleIndex = useMemo(
-    () => poles.map((pole) => ({ lat: Number(pole.latitude), lng: Number(pole.longitude), code: pole.code })),
+    () => poles.map((pole) => ({ id: pole.id, lat: Number(pole.latitude), lng: Number(pole.longitude), code: pole.code })),
     [poles],
   );
 
@@ -576,7 +584,13 @@ function App() {
   };
 
   const handleMapClick = (e: any) => {
-    if (reserveTarget(activeTool, null) === null) return;
+    if (isReserving) {
+      const match = mapRef.current && nearestPole(poleIndex, e.point, SNAP_RADIUS_PX, mapRef.current);
+      const pole = match && poles.find(item => item.id === match.id);
+      if (pole) { setSlackPole(pole); setActiveTool('select'); setMapHint(null); }
+      else setMapHint('Selecciona un poste, caja NAP o manga para gestionar la reserva.');
+      return;
+    }
     // In trace mode the primary mouse button is the drawing action. Dragging with it is
     // disabled on the map, so a confirmed click can never accidentally pan the route.
     if (isTracing) {
@@ -917,11 +931,13 @@ function App() {
               cursor={isTracing ? 'crosshair' : pathEdit ? 'copy' : undefined}
               dragPan={!isTracing}
               dragRotate={!isTracing}
+              keyboard={false}
               interactiveLayerIds={cables.flatMap((cable) => [`cable-layer-${cable.id}`, `cable-hit-${cable.id}`])}
             >
               <NavigationControl position="top-right" />
               <ScaleControl position="bottom-right" unit="metric" maxWidth={110} />
               <MapScaleIndicator polesEnabled={preferences.showImportedPoles || snappingPoles} />
+              <MapDirectionControl enabled={activeTab === 'map' && !slackBox && !slackPole} />
               <MapLayerControl current={activeBaseMap} defaultMap={preferences.defaultBaseMap} onChange={setActiveBaseMap} onSaveDefault={async () => {
                 const response = await apiFetch('/auth/preferences', { method: 'PATCH', body: JSON.stringify({ defaultBaseMap: activeBaseMap }) });
                 const body = await response.json().catch(() => ({}));
@@ -977,6 +993,12 @@ function App() {
                 </Marker>
               ))}
 
+              {!isTracing && !pathEdit && poleSlacks.map(pole => (
+                <Marker key={`pole-slack-${pole.id}`} longitude={Number(pole.longitude)} latitude={Number(pole.latitude)} anchor="center" offset={[18, -15]}>
+                  <button type="button" className="slack-marker" title={`Reservas del poste ${pole.code}`} aria-label={`Ver reservas del poste ${pole.code}`} onClick={event => { event.stopPropagation(); setSlackPole(pole); setActiveTool('select'); }}><InfinityIcon size={21} aria-hidden="true" /></button>
+                </Marker>
+              ))}
+
               {/* Marker uses CSS pixels, so it remains a small fixed-size point at every zoom. */}
               {(preferences.showImportedPoles || snappingPoles) && poles.length > 0 && (
                 <Source id="imported-poles" type="geojson" data={poleGeoJson}>
@@ -1001,14 +1023,7 @@ function App() {
                     key={cable.id}
                     id={`cable-${cable.id}`}
                     type="geojson"
-                    data={{
-                      type: 'Feature',
-                      properties: { cableId: cable.id },
-                      geometry: {
-                        type: 'LineString',
-                        coordinates: cable.path.map((p) => [p.lng, p.lat]),
-                      },
-                    }}
+                    data={separatedCables.get(cable.id)!}
                   >
                     <Layer
                       id={`cable-layer-${cable.id}`}
@@ -1016,6 +1031,7 @@ function App() {
                       paint={{
                         'line-color': cableColor(cable),
                         'line-width': fiberWidth(cable.fiberCount),
+                        'line-offset': ['get', 'offset'],
                         'line-opacity': pathEdit?.cableId === cable.id ? 0.25 : 1,
                       }}
                       layout={{ 'line-cap': 'round', 'line-join': 'round' }}
@@ -1024,30 +1040,23 @@ function App() {
                     <Layer
                       id={`cable-hit-${cable.id}`}
                       type="line"
-                      paint={{ 'line-color': '#000000', 'line-width': 16, 'line-opacity': 0.01 }}
+                      paint={{ 'line-color': '#000000', 'line-width': 16, 'line-opacity': 0.01, 'line-offset': ['get', 'offset'] }}
                       layout={{ 'line-cap': 'round', 'line-join': 'round' }}
                     />
                   </Source>
                 ) : null,
               )}
 
-              {cablePoints.length >= 2 && (
+              {isTracing && cablePoints.length >= 2 && (
                 <Source
                   id="cable-draft"
                   type="geojson"
-                  data={{
-                    type: 'Feature',
-                    properties: {},
-                    geometry: {
-                      type: 'LineString',
-                      coordinates: cablePoints.map((p) => [p.lng, p.lat]),
-                    },
-                  }}
+                  data={separatedCables.get('__draft__')!}
                 >
                   <Layer
                     id="cable-draft-layer"
                     type="line"
-                    paint={{ 'line-color': fiberColor, 'line-width': 4 }}
+                    paint={{ 'line-color': fiberColor, 'line-width': 4, 'line-offset': ['get', 'offset'] }}
                     layout={{ 'line-cap': 'round', 'line-join': 'round' }}
                   />
                 </Source>
@@ -1194,7 +1203,7 @@ function App() {
 
             {isReserving && (
               <div className="map-hint reserve-guidance" role="status">
-                <span>Reserva: selecciona una caja NAP o manga resaltada. Solo estas estructuras admiten reservas.</span>
+                <span>Reserva: selecciona un poste, caja NAP o manga. Acércate para ver los postes.</span>
                 <button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button>
               </div>
             )}
@@ -1403,6 +1412,7 @@ function App() {
       )}
 
       {slackBox && <BoxSlackModal key={slackBox.id} box={slackBox} canManage={user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR')} onClose={() => setSlackBox(null)} onChanged={fetchSlacks} />}
+      {slackPole && <BoxSlackModal key={`pole-${slackPole.id}`} pole={slackPole} canManage={user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR')} onClose={() => setSlackPole(null)} onChanged={fetchSlacks} />}
       {editingElement && (
         <EditEntityModal
           title={`Editar ${ELEMENT_LABELS[editingElement.kind]}: ${editingElement.name || editingElement.code}`}

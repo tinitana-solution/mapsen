@@ -54,7 +54,7 @@ const splitterOutputPath = (from: Point, to: Point) => {
 
 // Hoja de empalme visual: los dos lados tienen la misma jerarquía cable → buffer → hilo.
 // Las líneas están sobre SVG sin eventos, por lo que no bloquean ninguna selección o arrastre.
-function FiberDescriptionInput({ fiber, disabled, onSave }: { fiber: BoardFiber; disabled: boolean; onSave: (fiber: BoardFiber, description: string) => Promise<void> }) {
+export function FiberDescriptionInput({ fiber, disabled, onSave }: { fiber: BoardFiber; disabled: boolean; onSave: (fiber: BoardFiber, description: string) => Promise<void> }) {
   const [value, setValue] = useState(fiber.description ?? '');
   const [saving, setSaving] = useState(false);
   useEffect(() => setValue(fiber.description ?? ''), [fiber.description, fiber.id]);
@@ -62,7 +62,7 @@ function FiberDescriptionInput({ fiber, disabled, onSave }: { fiber: BoardFiber;
     const description = value.trim();
     if (description === (fiber.description ?? '')) return;
     setSaving(true);
-    try { await onSave(fiber, description); } finally { setSaving(false); }
+    try { await onSave(fiber, description); } catch { /* El aviso de error lo muestra la tabla. */ } finally { setSaving(false); }
   };
   return <input className="splice-fiber-description" value={value} disabled={disabled || saving} placeholder="Descripción" aria-label={`Descripción del hilo ${fiber.number}`} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onChange={(event) => setValue(event.target.value)} onBlur={() => void commit()} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.preventDefault(); setValue(fiber.description ?? ''); } }} />;
 }

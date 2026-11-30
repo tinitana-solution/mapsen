@@ -520,7 +520,7 @@ model CableSlack {
   id           String   @id @default(uuid())
   cableId      String
   cable        Cable    @relation(fields: [cableId], references: [id])
-  locationType String   // BOX, ODF
+  locationType String   // BOX, ODF, POLE
   locationId   String
   meters       Decimal
   notes        String?

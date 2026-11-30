@@ -7,7 +7,7 @@ import './BoxSlackModal.css';
 export interface BoxSlack { id: string; boxId: string; cableId: string; cableCode: string; meters: number }
 interface SlackData { reservations: BoxSlack[]; cables: { id: string; code: string }[] }
 
-export default function BoxSlackModal({ box, canManage, onClose, onChanged }: { box: NetworkElement; canManage: boolean; onClose: () => void; onChanged: () => void }) {
+export default function BoxSlackModal({ box, pole, canManage, onClose, onChanged }: { box?: NetworkElement; pole?: { id: string; code: string }; canManage: boolean; onClose: () => void; onChanged: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const alive = useRef(true);
   const [data, setData] = useState<SlackData>({ reservations: [], cables: [] });
@@ -18,7 +18,8 @@ export default function BoxSlackModal({ box, canManage, onClose, onChanged }: { 
   const [cableId, setCableId] = useState('');
   const [meters, setMeters] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
-  const base = `/boxes/${box.id}/slacks`;
+  const target = pole ?? box!;
+  const base = `/${pole ? 'poles' : 'boxes'}/${target.id}/slacks`;
   const validMeters = meters.trim() !== '' && Number.isFinite(Number(meters)) && Number(meters) > 0;
 
   useEffect(() => {
@@ -59,8 +60,8 @@ export default function BoxSlackModal({ box, canManage, onClose, onChanged }: { 
   return <dialog ref={dialog} className="box-slack-modal" aria-labelledby="box-slack-title" aria-modal="true"
     onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}
     onClick={event => { if (event.target === event.currentTarget && !saving) { const rect = event.currentTarget.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose(); } }}>
-    <header><h2 id="box-slack-title"><InfinityIcon size={22} aria-hidden="true" /> Reservas de cable · {box.code}</h2><button type="button" autoFocus aria-label="Cerrar reservas de cable" disabled={saving} onClick={onClose}><X size={20} /></button></header>
-    <p>Metros de cable enrollado físicamente en esta {box.kind === 'NAP' ? 'caja NAP' : 'manga'}.</p>
+    <header><h2 id="box-slack-title"><InfinityIcon size={22} aria-hidden="true" /> Reservas de cable · {target.code}</h2><button type="button" autoFocus aria-label="Cerrar reservas de cable" disabled={saving} onClick={onClose}><X size={20} /></button></header>
+    <p>Metros de cable enrollado físicamente en {pole ? 'este poste' : box?.kind === 'NAP' ? 'esta caja NAP' : 'esta manga'}.</p>
     {loading ? <p role="status">Cargando reservas…</p> : refreshRequired ? <button type="button" onClick={() => void refreshAfterSave()}>Actualizar reservas</button> : <>
       <p className="slack-total">Total: <strong>{data.reservations.reduce((total, record) => total + record.meters, 0).toLocaleString('es')} m</strong></p>
       {!data.reservations.length ? <p>No hay reservas de cable registradas.</p> : <ul className="slack-records">{data.reservations.map(record => <li key={record.id}><span><strong>{record.cableCode}</strong> · {record.meters.toLocaleString('es')} m</span>{canManage && <span className="slack-actions"><button disabled={saving} onClick={() => { setEditing(record.id); setCableId(record.cableId); setMeters(String(record.meters)); }}>Editar</button><button disabled={saving} onClick={() => mutate('DELETE', record.id)}>Eliminar</button></span>}</li>)}</ul>}
@@ -69,7 +70,7 @@ export default function BoxSlackModal({ box, canManage, onClose, onChanged }: { 
         <label>Cable<select value={cableId} disabled={saving || !!editing} onChange={event => setCableId(event.target.value)}>{data.cables.map(cable => <option key={cable.id} value={cable.id}>{cable.code}</option>)}</select></label>
         <label>Metros<input type="number" min="0" step="any" required value={meters} disabled={saving} onChange={event => setMeters(event.target.value)} /></label>
         <div className="slack-actions"><button type="submit" disabled={!validMeters || !cableId || saving}>{saving ? 'Guardando…' : editing ? 'Guardar cambios' : 'Agregar reserva'}</button>{editing && <button type="button" disabled={saving} onClick={() => { setEditing(null); setMeters(''); }}>Cancelar edición</button>}</div>
-      </form> : <p>Conecta un cable a esta caja antes de agregar una reserva.</p>)}
+      </form> : <p>{pole ? 'Traza una fibra que pase por este poste antes de agregar una reserva.' : 'Conecta un cable a esta caja antes de agregar una reserva.'}</p>)}
     </>}
     {error && <p role="alert" className="slack-error">{error}</p>}
   </dialog>;

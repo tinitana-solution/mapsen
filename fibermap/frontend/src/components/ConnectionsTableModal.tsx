@@ -532,6 +532,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
                       color: fiber.color,
                       status: fiber.status,
                       service: fiber.service,
+                      description: fiber.description,
                       links: fiber.links ?? [],
                     })),
                   }));
@@ -552,6 +553,8 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
                           caption={`Hilos de la fibra ${cable.code} en ${table.device.name}`}
                           buffers={buffers}
                           showLinks
+                          busy={busy}
+                          onSaveDescription={saveFiberDescription}
                           selectedId={picked?.fiberId ?? null}
                           onSelectRow={(row) => {
                             setNotice(null);
