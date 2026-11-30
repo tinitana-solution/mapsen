@@ -20,12 +20,13 @@ import ServerOfflineScreen from './components/ServerOfflineScreen';
 import DismissibleAlert from './components/DismissibleAlert';
 import DrawPanel from './components/DrawPanel';
 import MapScaleIndicator from './components/MapScaleIndicator';
+import MapLayerControl from './components/MapLayerControl';
 import { POLE_MIN_ZOOM } from './lib/mapZoom';
 import { nearestPole } from './lib/poleSnap';
 import EditEntityModal from './components/EditEntityModal';
 import { useAuth } from './context/AuthContext';
 import { apiFetch, apiList, isConnectionError } from './lib/api';
-import { DEFAULT_BASE_MAP, baseMapStyle } from './lib/baseMaps';
+import { DEFAULT_BASE_MAP, baseMapStyle, type BaseMapId } from './lib/baseMaps';
 import {
   ELEMENT_COLORS,
   ELEMENT_LABELS,
@@ -147,6 +148,7 @@ function App() {
   const [connectionNoticeClosed, setConnectionNoticeClosed] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
+  const [activeBaseMap, setActiveBaseMap] = useState<BaseMapId>(DEFAULT_BASE_MAP);
   const [mapLoaded, setMapLoaded] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const hasCenteredOnData = useRef(false);
@@ -283,6 +285,7 @@ function App() {
       .then((saved: AppPreferences) => {
         const next = { ...DEFAULT_PREFERENCES, ...saved };
         setPreferences(next);
+        setActiveBaseMap(next.defaultBaseMap);
         setLegendOpen(next.showLegend);
       })
       .catch((error) => console.error('Error fetching preferences:', error));
@@ -797,7 +800,7 @@ function App() {
                 zoom: 12
               }}
               style={{ width: '100%', height: '100%' }}
-              mapStyle={baseMapStyle(preferences.defaultBaseMap)}
+              mapStyle={baseMapStyle(activeBaseMap)}
               onClick={handleMapClick}
               onContextMenu={handleMapContextMenu}
               onMouseDown={handleMapMouseDown}
@@ -812,6 +815,12 @@ function App() {
               <NavigationControl position="top-right" />
               <ScaleControl position="bottom-right" unit="metric" maxWidth={110} />
               <MapScaleIndicator polesEnabled={preferences.showImportedPoles || snappingPoles} />
+              <MapLayerControl current={activeBaseMap} defaultMap={preferences.defaultBaseMap} onChange={setActiveBaseMap} onSaveDefault={async () => {
+                const response = await apiFetch('/auth/preferences', { method: 'PATCH', body: JSON.stringify({ defaultBaseMap: activeBaseMap }) });
+                const body = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(typeof body.message === 'string' ? body.message : 'No se pudo guardar la capa predeterminada.');
+                setPreferences({ ...DEFAULT_PREFERENCES, ...body });
+              }} />
 
               <MapToolbar activeTool={activeTool} onToolSelect={setActiveTool} />
 
@@ -1234,6 +1243,7 @@ function App() {
             onPreferencesSaved={(saved) => {
               const next = { ...DEFAULT_PREFERENCES, ...saved };
               setPreferences(next);
+              setActiveBaseMap(next.defaultBaseMap);
               setLegendOpen(next.showLegend);
             }}
           />
