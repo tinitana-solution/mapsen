@@ -70,3 +70,7 @@
 }
 .connections-view-actions { justify-content: space-between; margin-bottom: 0.85rem; }
 .connections-view-actions [aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+.ordered-integration { display: grid; gap: .75rem; margin-bottom: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: .6rem; background: var(--bg-panel); }
+.ordered-integration h3, .ordered-integration p { margin: 0; }
+.ordered-integration label { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.ordered-integration select { min-width: 12rem; max-width: 100%; }

@@ -57,6 +57,7 @@ interface ConnectionsTableModalProps {
   elementId: string;
   onClose: () => void;
   onTrace: (fiberId?: string) => void;
+  integrationMode?: 'auto' | 'manual';
 }
 
 const TITLE_BY_KIND: Record<DeviceKind, string> = { ODF: 'Tabla de puertos', MANGA: 'Tabla de conexiones', NAP: 'Tabla de conexiones' };
@@ -225,7 +226,7 @@ function DeviceTable({ name, terminals, picking, busy, onPickTerminal, onRemoveL
 // Hoja de conexiones de un ODF, una manga o una caja NAP, en dos partes como la hoja de empalme de
 // Excel: a la izquierda cada fibra (hilo, buffer, servicio y en qué puerto entra) y a la derecha el
 // dispositivo (sus puertos y qué hilo entra en cada uno). Clic en un hilo y luego en un puerto los conecta.
-export default function ConnectionsTableModal({ elementKind, elementId, onClose, onTrace }: ConnectionsTableModalProps) {
+export default function ConnectionsTableModal({ elementKind, elementId, onClose, onTrace, integrationMode }: ConnectionsTableModalProps) {
   const titleId = useId();
   const [table, setTable] = useState<ConnectionsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -238,6 +239,9 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
   const [fusionModalOpen, setFusionModalOpen] = useState(false);
   const [showPorts, setShowPorts] = useState(elementKind === 'ODF');
   const [notice, setNotice] = useState<string | null>(null);
+  const [inputCableId, setInputCableId] = useState('');
+  const [outputCableId, setOutputCableId] = useState('');
+  const [showIntegration, setShowIntegration] = useState(integrationMode === 'auto');
   // Puerto cuyo "Fusionado con" se abrió para conectarlo con otro dispositivo.
   const [connecting, setConnecting] = useState<DeviceTerminal | null>(null);
 
@@ -261,6 +265,24 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
     setLoading(true);
     load().finally(() => setLoading(false));
   }, [load]);
+
+  const integrateInOrder = async () => {
+    if (!inputCableId || !outputCableId || inputCableId === outputCableId) { setError('Selecciona dos cables diferentes.'); return; }
+    const source = table?.cables.find(cable => cable.cableId === inputCableId);
+    const target = table?.cables.find(cable => cable.cableId === outputCableId);
+    const inputs = source?.buffers.flatMap(buffer => buffer.fibers).length ?? 0;
+    const outputs = target?.buffers.flatMap(buffer => buffer.fibers).length ?? 0;
+    if (!inputs || outputs < inputs || outputs > inputs * 16) { setError('Se necesita entre 1 y 16 hilos de salida por cada hilo de entrada, con inventario completo.'); return; }
+    if (!window.confirm(`Se crearán ${inputs} splitters para conectar ${inputs} hilos de entrada con ${outputs} hilos de salida, en orden. ¿Continuar?`)) return;
+    setBusy(true); setError(null);
+    try {
+      const result = await apiJson<{ splitters: number; inputs: number; outputs: number }>('/optical-connections/ordered-integration', { method: 'POST', body: JSON.stringify({ deviceId: elementId, inputCableId, outputCableId }) }, 'No se pudo integrar las fibras');
+      setNotice(`Integración creada: ${result.inputs} hilos de entrada, ${result.outputs} de salida y ${result.splitters} splitters.`);
+      setShowIntegration(false);
+      await load();
+    } catch (integrationError) { setError(integrationError instanceof Error ? integrationError.message : 'No se pudo integrar las fibras'); }
+    finally { setBusy(false); }
+  };
 
   useEffect(() => {
     // Escape primero suelta el hilo elegido; si no hay ninguno, cierra.
@@ -469,6 +491,14 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
         <div className="odf-table-body">
           {loading && <p className="muted">Cargando...</p>}
           {error && <DismissibleAlert className="cable-inspector-error" onClose={() => setError(null)}>{error}</DismissibleAlert>}
+          {notice && <p role="status">{notice}</p>}
+          {showIntegration && table && <section className="ordered-integration" aria-label="Integración automática en orden">
+            <h3>Integración automática en orden</h3>
+            <p>Los hilos se ordenan por número. Cada hilo de entrada alimenta un splitter; las salidas se reparten consecutivamente entre las entradas. Se crearán splitters 1:8 o 1:16 y no se modificarán hilos ya conectados.</p>
+            <label>Fibra de entrada <select value={inputCableId} onChange={event => setInputCableId(event.target.value)} disabled={busy}><option value="">Selecciona una fibra</option>{table.cables.map(cable => <option key={cable.cableId} value={cable.cableId}>{cable.code} ({cable.buffers.flatMap(buffer => buffer.fibers).length} hilos)</option>)}</select></label>
+            <label>Fibra de salida <select value={outputCableId} onChange={event => setOutputCableId(event.target.value)} disabled={busy}><option value="">Selecciona una fibra</option>{table.cables.map(cable => <option key={cable.cableId} value={cable.cableId}>{cable.code} ({cable.buffers.flatMap(buffer => buffer.fibers).length} hilos)</option>)}</select></label>
+            <div><button type="button" className="btn-primary" disabled={busy} onClick={() => void integrateInOrder()}>Integrar en orden</button> <button type="button" className="btn-secondary" disabled={busy} onClick={() => setShowIntegration(false)}>Usar conexión manual</button></div>
+          </section>}
           {table && (
             <div className="connections-view-actions">
               {elementKind !== 'ODF' && (

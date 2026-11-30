@@ -6,6 +6,8 @@ import { UpdateOpticalConnectionDto } from './dto/update-optical-connection.dto.
 import { CreateFiberLinkDto } from './dto/create-fiber-link.dto.js';
 import { CreateFiberSpliceDto } from './dto/create-fiber-splice.dto.js';
 import { CreateFiberSplitterRouteDto } from './dto/create-fiber-splitter-route.dto.js';
+import { CreateOrderedIntegrationDto } from './dto/create-ordered-integration.dto.js';
+import { orderedGroups } from './ordered-integration.js';
 import { ConnectionsTableService, MAX_FIBERS_PER_PORT, boxPortLabel, splitterPortNumber } from '../cables/connections-table.service.js';
 
 // Extremo de un hilo dentro de un dispositivo (enlaces hilo → puerto de la tabla de conexiones).
@@ -25,6 +27,56 @@ export class OpticalConnectionsService {
     private topologyValidator: OpticalTopologyValidatorService,
     private connectionsTable: ConnectionsTableService,
   ) {}
+
+  async createOrderedIntegration(dto: CreateOrderedIntegrationDto) {
+    if (dto.inputCableId === dto.outputCableId) throw new BadRequestException('Selecciona dos cables diferentes.');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dto.deviceId}, 0))::text`;
+      const box = await tx.box.findFirst({ where: { id: dto.deviceId, deletedAt: null, type: 'MANGA', mangaType: 'DISTRIBUCION' } });
+      if (!box) throw new NotFoundException('Selecciona una manga de distribución activa.');
+      const links = await tx.cableConnection.findMany({
+        where: { elementType: 'MANGA', elementId: box.id, cableId: { in: [dto.inputCableId, dto.outputCableId] }, cable: { deletedAt: null, projectId: box.projectId } },
+      });
+      if (links.length !== 2) throw new BadRequestException('Ambos cables deben llegar a la manga y pertenecer al mismo proyecto.');
+      const fibersFor = async (cableId: string) => {
+        const link = links.find(item => item.cableId === cableId)!;
+        const fibers = await tx.fiber.findMany({ where: { cableId, deletedAt: null, number: { gte: link.fiberFrom, lte: link.fiberTo }, cable: { deletedAt: null } }, orderBy: { number: 'asc' } });
+        if (fibers.length !== link.fiberTo - link.fiberFrom + 1) throw new BadRequestException('Falta inventario de hilos en uno de los cables.');
+        return fibers;
+      };
+      const input = await fibersFor(dto.inputCableId);
+      const output = await fibersFor(dto.outputCableId);
+      const groups = orderedGroups(input, output);
+      const ids = [...input, ...output].map(fiber => fiber.id);
+      const occupied = await tx.opticalConnection.findFirst({ where: { deletedAt: null, OR: [
+        { sourceTermination: { boxId: box.id }, sourceFiberId: { in: ids } },
+        { targetTermination: { boxId: box.id }, targetFiberId: { in: ids } },
+        { sourceTermination: { boxId: box.id, entityType: 'FIBER', entityId: { in: ids } } },
+        { targetTermination: { boxId: box.id, entityType: 'FIBER', entityId: { in: ids } } },
+      ] } });
+      if (occupied) throw new ConflictException('Hay hilos con conexiones en esta manga. Libéralos o utiliza la conexión manual.');
+      let nextCode = 1;
+      for (const group of groups) {
+        let code: string;
+        do { code = `${box.code}-SPL-AUTO-${nextCode++}`; } while (await tx.splitter.findUnique({ where: { code_projectId: { code, projectId: box.projectId } } }));
+        const count = group.ratio === '1:8' ? 8 : 16;
+        const splitter = await tx.splitter.create({ data: { projectId: box.projectId, boxId: box.id, code, ratio: group.ratio, splitterType: 'BALANCED', inputCount: 1, outputCount: count, ports: { create: [
+          { portType: 'INPUT', number: 1 }, ...Array.from({ length: count }, (_, index) => ({ portType: 'OUTPUT', number: index + 1 })),
+        ] } }, include: { ports: true } });
+        const connect = async (fiberId: string, port: typeof splitter.ports[number]) => {
+          const source = await tx.opticalTermination.findFirst({ where: { boxId: box.id, entityType: 'FIBER', entityId: fiberId } }) ?? await tx.opticalTermination.create({ data: { boxId: box.id, type: 'FIBER_END', entityType: 'FIBER', entityId: fiberId } });
+          const portType = port.portType === 'INPUT' ? 'SPLITTER_INPUT' : 'SPLITTER_OUTPUT';
+          const target = await tx.opticalTermination.create({ data: { boxId: box.id, type: portType, entityType: portType, entityId: port.id } });
+          await tx.opticalConnection.create({ data: { sourceTerminationId: source.id, targetTerminationId: target.id, sourceFiberId: fiberId, targetFiberId: fiberId, connectionType: 'SPLICE' } });
+          await tx.splitterPort.update({ where: { id: port.id }, data: { status: 'USED' } });
+        };
+        await connect(group.input.id, splitter.ports.find(port => port.portType === 'INPUT')!);
+        const ports = splitter.ports.filter(port => port.portType === 'OUTPUT').sort((a, b) => a.number - b.number);
+        for (const [index, fiber] of group.outputs.entries()) await connect(fiber.id, ports[index]);
+      }
+      return { splitters: groups.length, inputs: input.length, outputs: output.length };
+    }, { timeout: 30_000 });
+  }
 
   private async resolveTermination(type: string, entityId: string, boxId: string) {
     const existing = await this.prisma.opticalTermination.findFirst({
