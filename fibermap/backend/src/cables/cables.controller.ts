@@ -6,6 +6,7 @@ import { UpdateCableConnectionDto } from './dto/update-cable-connection.dto.js';
 import { CableCutService } from './cable-cut.service.js';
 import { SplitCableDto } from './dto/split-cable.dto.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
+import { ConfirmHistoricalCutDto } from './dto/confirm-historical-cut.dto.js';
 
 @Controller('cables')
 export class CablesController {
@@ -20,6 +21,13 @@ export class CablesController {
   findAll(@Query('projectId') projectId?: string) {
     return this.cablesService.findAll({ projectId });
   }
+
+  @Get('cut-markers')
+  cutMarkers() { return this.cableCutService.pendingMarkers(); }
+
+  @Roles('ADMIN', 'OPERATOR')
+  @Post('cut-markers/confirm')
+  confirmCutMarker(@Body() dto: ConfirmHistoricalCutDto) { return this.cableCutService.confirmHistorical(dto); }
 
   @Get(':id/inspection')
   inspection(@Param('id') id: string) {

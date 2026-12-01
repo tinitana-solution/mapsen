@@ -113,6 +113,18 @@ interface ImportedPole {
   longitude: string | number;
 }
 
+interface CutMarker {
+  id: string;
+  cableId: string;
+  cableCode: string;
+  otherCableId: string;
+  otherCableCode: string;
+  latitude: number;
+  longitude: number;
+  existingMangaId: string | null;
+  inferred: boolean;
+}
+
 // Cada tipo se distingue por forma y color, no solo por color (mejor para daltonismo).
 function markerShape(el: NetworkElement): React.CSSProperties {
   const base: React.CSSProperties = { border: '2px solid white', boxShadow: '0 0 0 1px rgba(0,0,0,0.6)' };
@@ -131,8 +143,11 @@ function App() {
   const [slackBox, setSlackBox] = useState<NetworkElement | null>(null);
   const [slackPole, setSlackPole] = useState<ImportedPole | null>(null);
   const [poleSlacks, setPoleSlacks] = useState<ImportedPole[]>([]);
+  const [cutMarkers, setCutMarkers] = useState<CutMarker[]>([]);
+  const [repairMarker, setRepairMarker] = useState<CutMarker | null>(null);
   const [boxSlacks, setBoxSlacks] = useState<BoxSlack[]>([]);
   const slackRequest = useRef(0);
+  const cutMarkerRequest = useRef(0);
   const [activeTab, setActiveTab] = useState('map');
   const [activeTool, setActiveTool] = useState('select');
   const [mapClickCoord, setMapClickCoord] = useState<{lng: number, lat: number, x: number, y: number, cableId?: string} | null>(null);
@@ -236,10 +251,17 @@ function App() {
     try {
       setCables(await apiList<FiberRecord>('/cables', 'No se pudieron cargar las fibras'));
       void fetchSlacks();
+      void fetchCutMarkers();
       setConnectionLost(false);
     } catch (error) {
       noteFailure('cables', error);
     }
+  };
+
+  const fetchCutMarkers = async () => {
+    const request = ++cutMarkerRequest.current;
+    try { const markers = await apiList<CutMarker>('/cables/cut-markers', 'No se pudieron cargar las marcas de corte'); if (request === cutMarkerRequest.current) setCutMarkers(markers); }
+    catch (error) { noteFailure('cut markers', error); }
   };
 
   // Los postes importados pueden ser cientos de miles: solo se piden los de la zona visible (con un
@@ -591,6 +613,7 @@ function App() {
     setCutPoint(null);
     setCutCandidates(null);
     setCutPreparingManga(false);
+    setRepairMarker(null);
     setIntegrationCandidates([]);
     setSelectedElement(null);
     setSelectedCable(null);
@@ -782,6 +805,7 @@ function App() {
     if (!mapClickCoord || !kind) return;
     // Errors propagate to the form, which shows them inline next to the fields.
     const created = await createElement(kind, values);
+    if (repairMarker) { setConnectionsTableTarget({ kind: 'MANGA', id: created.id }); setRepairMarker(null); }
     if (cutPreparingManga) { setCutPreparingManga(false); setCutPoint(null); }
     if (activeTool === 'fiber-operation-sangrado') setConnectionsTableTarget({ kind: 'MANGA', id: created.id });
     if (isIntegrating) setConnectionsTableTarget({ kind: 'MANGA', id: created.id, integrationMode: activeTool.endsWith('-auto') ? 'auto' : 'manual' });
@@ -1040,6 +1064,33 @@ function App() {
                 </Marker>
               ))}
 
+              {!isTracing && !pathEdit && (activeTool === 'select' || activeTool === 'fiber-operation-corte') && cutMarkers.map(marker => (
+                <Marker key={`cut-${marker.id}`} longitude={marker.longitude} latitude={marker.latitude} anchor="center" style={{ zIndex: 6 }}>
+                  <button type="button" className={`cut-marker${marker.inferred ? ' cut-marker-inferred' : ''}`} aria-label={`${marker.inferred ? 'Posible corte detectado' : 'Corte pendiente'} entre ${marker.cableCode} y ${marker.otherCableCode}`} title={`${marker.inferred ? 'Posible corte detectado por coincidencia' : 'Corte pendiente'}: ${marker.cableCode} / ${marker.otherCableCode}. Abrir empalme`} onClick={async event => {
+                    event.stopPropagation();
+                    if (cutBusy || savingRoute) return;
+                    let selectedMarker = marker;
+                    if (marker.inferred && user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR')) {
+                      setCutBusy(true);
+                      try {
+                        const confirmed = await readJson(await apiFetch('/cables/cut-markers/confirm', { method: 'POST', body: JSON.stringify({ leftCableId: marker.cableId, rightCableId: marker.otherCableId }) }), 'No se pudo registrar el corte detectado') as { id: string };
+                        selectedMarker = { ...marker, id: confirmed.id, inferred: false };
+                        void fetchCutMarkers();
+                      } catch (error) { setMapHint(error instanceof Error ? error.message : 'No se pudo registrar el corte detectado'); void fetchCutMarkers(); return; }
+                      finally { setCutBusy(false); }
+                    } else if (marker.inferred && !marker.existingMangaId) {
+                      setMapHint('Se necesita un usuario con permisos de operación para gestionar este corte detectado.');
+                      return;
+                    }
+                    if (selectedMarker.existingMangaId) { selectMapTool('select'); setConnectionsTableTarget({ kind: 'MANGA', id: selectedMarker.existingMangaId }); return; }
+                    selectMapTool('add-manga-empalme');
+                    setRepairMarker(selectedMarker);
+                    const screen = mapRef.current?.project([selectedMarker.longitude, selectedMarker.latitude]);
+                    setMapClickCoord({ lat: selectedMarker.latitude, lng: selectedMarker.longitude, x: screen?.x ?? 0, y: screen?.y ?? 0, cableId: selectedMarker.cableId });
+                  }}><span aria-hidden="true">| |</span></button>
+                </Marker>
+              ))}
+
               {!isTracing && !pathEdit && elements.filter(el => (el.kind === 'NAP' || el.kind === 'MANGA') && boxSlacks.some(record => record.boxId === el.id)).map(el => (
                 <Marker key={`slack-${el.id}`} longitude={el.lng} latitude={el.lat} anchor="center" offset={[23, -15]}>
                   <button type="button" className="slack-marker" title={`Reservas de cable de ${el.code}`} aria-label={`Ver reservas de cable de ${el.code}`} onClick={event => { event.stopPropagation(); if (cutBusy) return; setSlackBox(el); if (isReserving) setActiveTool('select'); }}><InfinityIcon size={21} aria-hidden="true" /></button>
@@ -1234,8 +1285,10 @@ function App() {
                   kind={isIntegrating ? 'MANGA' : placingKind!}
                   initialMangaType={activeTool === 'add-manga-empalme' || activeTool === 'fiber-operation-sangrado' ? 'EMPALME' : 'DISTRIBUCION'}
                   cableId={mapClickCoord.cableId}
-                  additionalCables={isIntegrating ? integrationCandidates : undefined}
-                  onClose={() => { setMapClickCoord(null); if (cutPreparingManga) { setCutPreparingManga(false); setActiveTool('fiber-operation-corte'); } }}
+                  additionalCables={repairMarker ? [{ id: repairMarker.otherCableId, code: repairMarker.otherCableCode }] : isIntegrating ? integrationCandidates : undefined}
+                  initialAdditionalCableIds={repairMarker ? [repairMarker.otherCableId] : undefined}
+                  cutMarkerId={repairMarker?.id}
+                  onClose={() => { setMapClickCoord(null); if (repairMarker) { setRepairMarker(null); setActiveTool('select'); } else if (cutPreparingManga) { setCutPreparingManga(false); setActiveTool('fiber-operation-corte'); } }}
                   onSave={handleSaveNode}
                 />
               )}
@@ -1483,7 +1536,7 @@ function App() {
 
       {connectionsTableTarget && (
         <ConnectionsTableModal elementKind={connectionsTableTarget.kind} elementId={connectionsTableTarget.id} integrationMode={connectionsTableTarget.integrationMode}
-          onClose={() => setConnectionsTableTarget(null)}
+          onClose={() => { setConnectionsTableTarget(null); void fetchCutMarkers(); }}
           onTrace={(fiberId) => openTrace(connectionsTableTarget.kind, connectionsTableTarget.id, fiberId)} />
       )}
 

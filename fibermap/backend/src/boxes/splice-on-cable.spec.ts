@@ -5,7 +5,8 @@ function setup() {
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue([{ geojson: JSON.stringify({ type: 'LineString', coordinates: [[0, 0], [0, 0.001]] }) }]),
     $executeRaw: vi.fn().mockResolvedValue(1),
-    cable: { findUnique: vi.fn().mockResolvedValue({ id: 'cable', projectId: 'project', fiberCount: 6, deletedAt: null }) },
+    cable: { findUnique: vi.fn().mockResolvedValue({ id: 'cable', projectId: 'project', fiberCount: 6, deletedAt: null }), update: vi.fn().mockResolvedValue({}) },
+    cableRouteNode: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null) },
     cableConnection: {
       findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn(),
@@ -66,6 +67,25 @@ describe('manga de empalme sobre una fibra', () => {
     const { service, tx } = setup();
     tx.cable.findUnique.mockImplementation(async ({ where }) => ({ id: where.id, projectId: where.id === 'second' ? 'otro' : 'project', fiberCount: 6, deletedAt: null }));
     await expect(service.create({ name: 'M-1', type: 'MANGA', mangaType: 'DISTRIBUCION', lat: .0005, lng: 0, cableId: 'cable', additionalCableIds: ['second'] })).rejects.toThrow('mismo proyecto');
+    expect(tx.box.create).not.toHaveBeenCalled();
+  });
+
+  it('crea una manga en el corte y enlaza ambos extremos con la orientación correcta', async () => {
+    const { service, tx } = setup();
+    const marker = { id: 'cut', nodeType: 'CUT_MARKER', cableId: 'cable', nodeId: 'second', latitude: .001, longitude: 0 };
+    tx.cableRouteNode.findUnique.mockResolvedValue(marker);
+    tx.cableRouteNode.findMany.mockResolvedValue([marker]);
+    tx.$queryRaw.mockImplementation(async (_query, id) => [{ geojson: JSON.stringify({ type: 'LineString', coordinates: id === 'second' ? [[0, .001], [0, .002]] : [[0, 0], [0, .001]] }) }]);
+    await service.create({ name: 'M-1', type: 'MANGA', mangaType: 'EMPALME', lat: .001, lng: 0, cableId: 'cable', additionalCableIds: ['second'], cutMarkerId: 'cut' });
+    expect(tx.cableConnection.create.mock.calls.map(([args]) => [args.data.cableId, args.data.role])).toEqual([['cable', 'END'], ['second', 'START']]);
+    expect(tx.cable.update).toHaveBeenCalledWith({ where: { id: 'cable' }, data: { endNodeType: 'MANGA', endNodeId: 'splice' } });
+    expect(tx.cable.update).toHaveBeenCalledWith({ where: { id: 'second' }, data: { startNodeType: 'MANGA', startNodeId: 'splice' } });
+  });
+
+  it('rechaza instalar una manga si falta uno de los tramos del corte', async () => {
+    const { service, tx } = setup();
+    tx.cableRouteNode.findUnique.mockResolvedValue({ id: 'cut', nodeType: 'CUT_MARKER', cableId: 'cable', nodeId: 'second', latitude: .001, longitude: 0 });
+    await expect(service.create({ name: 'M-1', type: 'MANGA', mangaType: 'EMPALME', lat: .001, lng: 0, cableId: 'cable', cutMarkerId: 'cut' })).rejects.toThrow('dos tramos');
     expect(tx.box.create).not.toHaveBeenCalled();
   });
 

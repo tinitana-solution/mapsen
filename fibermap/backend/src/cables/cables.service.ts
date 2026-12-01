@@ -1,4 +1,5 @@
 import { OpticalConnectionsService } from '../optical-connections/optical-connections.service.js';
+import { assertCutMarkerEndpoints } from './cut-markers.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PolesService } from '../poles/poles.service.js';
@@ -535,6 +536,10 @@ export class CablesService {
     const resizing = dto.fiberCount !== undefined && dto.fiberCount !== current.fiberCount;
     const layout = dto.fiberCount ? tubeLayout(dto.fiberCount) : undefined;
     const resolved = dto.points?.length ? await this.resolvePath(dto.points) : undefined;
+    if (resolved) {
+      const markers = await this.prisma.cableRouteNode.findMany({ where: { nodeType: 'CUT_MARKER', OR: [{ cableId: id }, { nodeId: id }] } });
+      assertCutMarkerEndpoints(id, resolved.path, markers);
+    }
 
     // Cambiar el nombre (código) de la fibra: no puede quedar vacío ni repetir el de otra fibra.
     const newCode = dto.code?.trim();
