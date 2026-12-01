@@ -517,3 +517,4 @@ body {
 
 .reserve-guidance { top: 4.5rem; }
 @media (max-width: 860px) { .reserve-guidance { top: 8.5rem; } }
+.cut-preview-marker { width: 16px; height: 16px; border: 3px solid white; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 2px #991b1b; pointer-events: none; }

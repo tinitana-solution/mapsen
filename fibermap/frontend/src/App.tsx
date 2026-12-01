@@ -134,6 +134,7 @@ function App() {
   const [activeTab, setActiveTab] = useState('map');
   const [activeTool, setActiveTool] = useState('select');
   const [mapClickCoord, setMapClickCoord] = useState<{lng: number, lat: number, x: number, y: number, cableId?: string} | null>(null);
+  const [cutPoint, setCutPoint] = useState<{ cableId: string; code: string; lat: number; lng: number } | null>(null);
   const [selectedElement, setSelectedElement] = useState<NetworkElement | null>(null);
   const [selectedCable, setSelectedCable] = useState<CableSelection | null>(null);
   const [connectionsTableTarget, setConnectionsTableTarget] = useState<{ kind: ElementKind; id: string; integrationMode?: 'auto' | 'manual' } | null>(null);
@@ -360,7 +361,8 @@ function App() {
       if (pathEdit) {
         pathHistory.reset(null);
         setPathError(null);
-      } else if (activeTool === 'reserve' || activeTool.startsWith('fiber-operation-integracion-') || (activeTool === 'fiber-operation-sangrado' && !mapClickCoord)) {
+      } else if (activeTool === 'reserve' || activeTool === 'fiber-operation-corte' || activeTool.startsWith('fiber-operation-integracion-') || (activeTool === 'fiber-operation-sangrado' && !mapClickCoord)) {
+        setCutPoint(null);
         setActiveTool('select');
       } else if (activeTool === 'add-cable') {
         cableHistory.reset([]);
@@ -465,6 +467,7 @@ function App() {
     setSelectedCable(null);
     setSelectedElement(null);
     setMapClickCoord(null);
+    setCutPoint(null);
     setActiveTool('select');
     setPathError(null);
     const original = cable.path.map(({ lat, lng }) => ({ lat, lng }));
@@ -574,6 +577,7 @@ function App() {
   const selectMapTool = (tool: string) => {
     if (savingRoute) return;
     setMapClickCoord(null);
+    setCutPoint(null);
     setSelectedElement(null);
     setSelectedCable(null);
     setMapHint(null);
@@ -614,6 +618,26 @@ function App() {
     }
 
     const cableId = e.features?.find((feature: any) => /^cable-(layer|hit)-/.test(feature.layer?.id ?? ''))?.properties?.cableId;
+    if (activeTool === 'fiber-operation-corte') {
+      const cable = cables.find(item => item.id === cableId);
+      const map = mapRef.current;
+      if (!cable || !map || cable.path.length < 2) { setMapHint('Haz clic sobre el trazado de una fibra para seleccionar el punto.'); return; }
+      let closest: { lat: number; lng: number; distance: number } | null = null;
+      for (let i = 0; i < cable.path.length - 1; i++) {
+        const a = map.project([cable.path[i].lng, cable.path[i].lat]);
+        const b = map.project([cable.path[i + 1].lng, cable.path[i + 1].lat]);
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const lengthSquared = dx * dx + dy * dy;
+        const t = lengthSquared ? Math.max(0, Math.min(1, ((e.point.x - a.x) * dx + (e.point.y - a.y) * dy) / lengthSquared)) : 0;
+        const distance = Math.hypot(e.point.x - (a.x + t * dx), e.point.y - (a.y + t * dy));
+        if (!closest || distance < closest.distance) {
+          const projected = map.unproject([a.x + t * dx, a.y + t * dy]);
+          closest = { lat: projected.lat, lng: projected.lng, distance };
+        }
+      }
+      if (closest) { setCutPoint({ cableId: cable.id, code: cable.code, lat: closest.lat, lng: closest.lng }); setMapHint(null); }
+      return;
+    }
     if (activeTool.startsWith('fiber-operation-integracion-')) {
       setMapHint('Selecciona una manga de distribución para abrir su tabla de conexiones.');
       return;
@@ -915,7 +939,7 @@ function App() {
               onMouseUp={handleMapMouseUp}
               onMouseMove={handleMapMouseMove}
               onMoveEnd={schedulePoleFetch}
-              cursor={isTracing ? 'crosshair' : pathEdit ? 'copy' : undefined}
+              cursor={isTracing || activeTool === 'fiber-operation-corte' ? 'crosshair' : pathEdit ? 'copy' : undefined}
               dragPan={!isTracing}
               dragRotate={!isTracing}
               keyboard={false}
@@ -942,6 +966,7 @@ function App() {
                   anchor="center"
                   onClick={(e) => {
                     e.originalEvent.stopPropagation();
+                    if (activeTool === 'fiber-operation-corte') { setMapHint('Haz clic sobre el trazado de una fibra para seleccionar el punto.'); return; }
                     if (activeTool.startsWith('fiber-operation-integracion-')) {
                       if (el.kind === 'MANGA' && el.raw?.mangaType === 'DISTRIBUCION') { setConnectionsTableTarget({ kind: 'MANGA', id: el.id, integrationMode: activeTool.endsWith('-auto') ? 'auto' : 'manual' }); setActiveTool('select'); setMapHint(null); }
                       else setMapHint('Selecciona una manga de distribución para configurar sus splitters.');
@@ -1179,6 +1204,8 @@ function App() {
                 />
               )}
 
+              {activeTool === 'fiber-operation-corte' && cutPoint && <Marker longitude={cutPoint.lng} latitude={cutPoint.lat} anchor="center"><div className="cut-preview-marker" aria-label={`Punto seleccionado en ${cutPoint.code}`} /></Marker>}
+
               {selectedElement && activeTool === 'select' && (
                 <ElementPropertiesPanel
                   element={selectedElement}
@@ -1198,6 +1225,7 @@ function App() {
                 <button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button>
               </div>
             )}
+            {activeTool === 'fiber-operation-corte' && <div className="map-hint reserve-guidance" role="status"><span>{cutPoint ? `Punto seleccionado en ${cutPoint.code}: ${cutPoint.lat.toFixed(6)}, ${cutPoint.lng.toFixed(6)}. Solo es una vista previa: todavía no se guarda ni interrumpe la fibra.` : 'Haz clic en la fibra para seleccionar el punto de corte.'}</span><button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button></div>}
             {activeTool.startsWith('fiber-operation-integracion-') && <div className="map-hint reserve-guidance" role="status"><span>Integración {activeTool.endsWith('-auto') ? 'automática' : 'manual'}: selecciona una manga de distribución.</span><button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button></div>}
             {mapHint ? (
               <DismissibleAlert className="map-hint map-hint-warning" onClose={() => setMapHint(null)}>{mapHint}</DismissibleAlert>
