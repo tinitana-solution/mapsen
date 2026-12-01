@@ -11,7 +11,7 @@ function setup() {
     $queryRaw: vi.fn().mockResolvedValue([{ geojson: JSON.stringify({ type: 'LineString', coordinates: [[0, 0], [0.001, 0], [0.002, 0]] }) }]),
     $executeRaw: vi.fn().mockResolvedValue(1),
     cable: { findUnique: vi.fn().mockImplementation(({ where }) => Promise.resolve(where.id ? cable : null)), create: vi.fn().mockResolvedValue({ id: 'new' }), update: vi.fn().mockResolvedValue({}) },
-    cableSlack: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn().mockResolvedValue({}), create: vi.fn().mockResolvedValue({}) }, cableRouteNode: { findFirst: vi.fn().mockResolvedValue(null) },
+    cableSlack: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn().mockResolvedValue({}), create: vi.fn().mockResolvedValue({}) }, cableRouteNode: { findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
     fiberReservation: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({}) }, fiberSegment: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn().mockResolvedValue({}) },
     opticalConnection: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn().mockResolvedValue({}) }, opticalTermination: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn().mockResolvedValue({}) },
     fiber: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: 'new-fiber' }) },
@@ -31,7 +31,20 @@ describe('división de cable', () => {
     expect(tx.cableConnection.update).toHaveBeenCalledWith({ where: { id: 'last' }, data: { cableId: 'new', sequence: 0, role: 'END' } });
     expect(tx.fiber.create.mock.calls[0][0].data).toMatchObject({ cableId: 'new', tubeId: 'new-tube', number: 1, color: 'blue' });
     expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(tx.cableRouteNode.create).toHaveBeenCalledWith({ data: { cableId: 'c', nodeType: 'CUT_MARKER', nodeId: 'new', sequence: 0, latitude: 0, longitude: .001 } });
     expect(prisma.$transaction.mock.calls[0][1]).toMatchObject({ isolationLevel: 'Serializable' });
+  });
+  it('traslada la referencia de un corte anterior al tramo que conserva su punto', async () => {
+    const { tx, service } = setup();
+    tx.cableRouteNode.findMany.mockResolvedValue([{ id: 'old-cut', nodeType: 'CUT_MARKER', cableId: 'other', nodeId: 'c', latitude: 0, longitude: .0018 }]);
+    await service.split('c', { latitude: 0, longitude: .001 });
+    expect(tx.cableRouteNode.update).toHaveBeenCalledWith({ where: { id: 'old-cut' }, data: { nodeId: 'new' } });
+  });
+  it('impide duplicar un corte exactamente en el mismo punto', async () => {
+    const { tx, service } = setup();
+    tx.cableRouteNode.findMany.mockResolvedValue([{ id: 'old-cut', nodeType: 'CUT_MARKER', cableId: 'c', nodeId: 'other', latitude: 0, longitude: .001 }]);
+    await expect(service.split('c', { latitude: 0, longitude: .001 })).rejects.toThrow('Ya hay un corte');
+    expect(tx.cable.create).not.toHaveBeenCalled();
   });
   it('conserva una reserva activa del hilo en los dos tramos', async () => {
     const { tx, service } = setup();

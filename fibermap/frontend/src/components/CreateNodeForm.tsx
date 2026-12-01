@@ -22,11 +22,13 @@ interface CreateNodeFormProps {
   initialMangaType?: string;
   cableId?: string;
   additionalCables?: Array<{ id: string; code: string }>;
+  initialAdditionalCableIds?: string[];
+  cutMarkerId?: string;
   onClose: () => void;
   onSave: (values: NewElementValues) => Promise<void>;
 }
 
-export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, additionalCables = [], onClose, onSave }: CreateNodeFormProps) {
+export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, additionalCables = [], initialAdditionalCableIds = [], cutMarkerId, onClose, onSave }: CreateNodeFormProps) {
   // El formulario queda anclado a la derecha del mapa; se puede arrastrar y recuerda dónde se dejó.
   const drag = useDraggablePanel('fibermap.createForm.position');
   const [name, setName] = useState('');
@@ -36,7 +38,7 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, addi
   const [capacity, setCapacity] = useState(kind === 'ODF' ? 24 : 12);
   const [mangaType, setMangaType] = useState(initialMangaType ?? 'DISTRIBUCION');
   const [splitterRatio, setSplitterRatio] = useState('1:8');
-  const [additionalCableIds, setAdditionalCableIds] = useState<string[]>([]);
+  const [additionalCableIds, setAdditionalCableIds] = useState<string[]>(initialAdditionalCableIds);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const titleId = useId();
@@ -65,6 +67,7 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, addi
         splitterRatio,
         cableId,
         additionalCableIds: cableId && additionalCableIds.length ? additionalCableIds : undefined,
+        cutMarkerId,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar');
@@ -116,7 +119,7 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, addi
       </div>
       <form onSubmit={handleSubmit} className="modal-body">
         <p className="form-help">{ELEMENT_HELP[kind]}</p>
-        {cableId && additionalCables.length > 0 && <fieldset className="form-group additional-cables"><legend>Otras fibras en este punto</legend><small>Selecciona las fibras que quieres conectar a la manga.</small>{additionalCables.map(cable => <label key={cable.id}><input type="checkbox" checked={additionalCableIds.includes(cable.id)} onChange={event => { const checked = event.target.checked; setAdditionalCableIds(current => checked ? [...current, cable.id] : current.filter(id => id !== cable.id)); }} /> {cable.code}</label>)}</fieldset>}
+        {cableId && additionalCables.length > 0 && <fieldset className="form-group additional-cables"><legend>Otras fibras en este punto</legend><small>{cutMarkerId ? 'Ambos tramos deben conectarse a esta manga.' : 'Selecciona las fibras que quieres conectar a la manga.'}</small>{additionalCables.map(cable => <label key={cable.id}><input type="checkbox" checked={additionalCableIds.includes(cable.id)} disabled={!!cutMarkerId} onChange={event => { const checked = event.target.checked; setAdditionalCableIds(current => checked ? [...current, cable.id] : current.filter(id => id !== cable.id)); }} /> {cable.code}</label>)}</fieldset>}
 
         <div className="form-group">
           <label htmlFor={id('name')}>Código / Nombre</label>
@@ -184,6 +187,7 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, addi
             <button
               type="button"
               className="btn-location icon-button"
+              disabled={!!cutMarkerId}
               onClick={handleUseCurrentLocation}
               aria-label="Usar ubicación GPS actual"
               title="Usar ubicación GPS"

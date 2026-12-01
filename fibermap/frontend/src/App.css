@@ -518,3 +518,6 @@ body {
 .reserve-guidance { top: 4.5rem; }
 @media (max-width: 860px) { .reserve-guidance { top: 8.5rem; } }
 .cut-preview-marker { width: 16px; height: 16px; border: 3px solid white; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 2px #991b1b; pointer-events: none; }
+.cut-marker { min-width: 29px; height: 29px; padding: 0 3px; display: grid; place-items: center; border: 2px solid #fff; border-radius: 5px; background: #991b1b; color: #fff; font: 900 19px/1 monospace; white-space: pre; box-shadow: 0 1px 5px #0009; cursor: pointer; }
+.cut-marker:focus-visible { outline: 3px solid #facc15; outline-offset: 2px; }
+.cut-marker-inferred { background: #a16207; }

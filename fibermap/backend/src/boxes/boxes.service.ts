@@ -6,6 +6,7 @@ import { closestPointOnPath, connectionsFromPath, distanceMeters, snapPathToElem
 import { PolesService } from '../poles/poles.service.js';
 import { ConnectionsTableService } from '../cables/connections-table.service.js';
 import type { Cable, CableConnection } from '@prisma/client';
+import { assertCutMarkerEndpoints } from '../cables/cut-markers.js';
 
 @Injectable()
 export class BoxesService {
@@ -34,6 +35,7 @@ export class BoxesService {
   }
 
   async create(dto: CreateBoxDto) {
+    if (dto.cutMarkerId && (!dto.cableId || dto.type !== 'MANGA' || dto.mangaType !== 'EMPALME')) throw new BadRequestException('El corte requiere una manga de empalme y sus dos tramos.');
     if (dto.cableId) {
       if (dto.type !== 'MANGA' || !['EMPALME', 'DISTRIBUCION'].includes(dto.mangaType ?? '')) throw new BadRequestException('Solo una manga de empalme o distribución puede colocarse sobre una fibra.');
       return this.createSpliceOnCable(dto, dto.cableId);
@@ -76,6 +78,8 @@ export class BoxesService {
     return this.prisma.$transaction(async (tx) => {
       const allIds = [cableId, ...(dto.additionalCableIds ?? [])];
       if (new Set(allIds).size !== allIds.length) throw new BadRequestException('No se puede seleccionar la misma fibra dos veces.');
+      let cutMarker = dto.cutMarkerId ? await tx.cableRouteNode.findUnique({ where: { id: dto.cutMarkerId } }) : null;
+      if (dto.cutMarkerId && (!cutMarker || cutMarker.nodeType !== 'CUT_MARKER' || cutMarker.cableId !== cableId || allIds.length !== 2 || allIds[1] !== cutMarker.nodeId || cutMarker.latitude === null || cutMarker.longitude === null)) throw new BadRequestException('El corte o sus dos tramos ya no son válidos. Actualiza el mapa.');
       const cables = new Map<string, { cable: Cable; points: { lat: number; lng: number }[] }>();
       // Todos los procesos toman los bloqueos en el mismo orden, incluso si cambia la fibra principal.
       for (const id of [...allIds].sort()) {
@@ -86,9 +90,19 @@ export class BoxesService {
         if (!Array.isArray(coordinates) || coordinates.length < 2) throw new BadRequestException('Una fibra no tiene un trazado válido.');
         cables.set(id, { cable, points: coordinates.map(([lng, lat]) => ({ lat, lng })) });
       }
+      if (dto.cutMarkerId) {
+        cutMarker = await tx.cableRouteNode.findUnique({ where: { id: dto.cutMarkerId } });
+        if (!cutMarker || cutMarker.nodeType !== 'CUT_MARKER' || cutMarker.cableId !== cableId || allIds.length !== 2 || allIds[1] !== cutMarker.nodeId || cutMarker.latitude === null || cutMarker.longitude === null) throw new BadRequestException('El corte cambió. Actualiza el mapa e inténtalo de nuevo.');
+      }
       const primary = cables.get(cableId)!;
       const nearest = closestPointOnPath({ lat: dto.lat, lng: dto.lng }, primary.points);
       if (!nearest || nearest.distance > 10) throw new BadRequestException('La manga debe colocarse sobre el trazado de la fibra seleccionada.');
+      if (cutMarker && distanceMeters(nearest.point, { lat: Number(cutMarker.latitude), lng: Number(cutMarker.longitude) }) > 0.5) throw new BadRequestException('La manga debe quedar en el punto del corte.');
+      if (cutMarker) {
+        const location = { lat: Number(cutMarker.latitude), lng: Number(cutMarker.longitude) };
+        const other = cables.get(cutMarker.nodeId)!;
+        if (distanceMeters(primary.points[primary.points.length - 1], location) > 0.5 || distanceMeters(other.points[0], location) > 0.5) throw new BadRequestException('Los extremos de los tramos ya no coinciden con el corte. Actualiza sus trazados antes de instalar la manga.');
+      }
       const prepared: Array<{ id: string; fiberCount: number; path: ReturnType<typeof snapPathToElements>; existing: CableConnection[]; segment: number }> = [];
       for (const id of allIds) {
         const item = cables.get(id)!;
@@ -121,13 +135,17 @@ export class BoxesService {
         const path = vertexIndex === undefined
           ? [...item.path.slice(0, item.segment + 1), { ...nearest.point, element }, ...item.path.slice(item.segment + 1)]
           : item.path.map((point, index) => index === vertexIndex ? { ...nearest.point, element } : point);
+        const markers = await tx.cableRouteNode.findMany({ where: { nodeType: 'CUT_MARKER', OR: [{ cableId: item.id }, { nodeId: item.id }] } });
+        assertCutMarkerEndpoints(item.id, path, markers);
         const connections = connectionsFromPath(path);
         const previous = new Map(item.existing.map((connection) => [`${connection.elementType}:${connection.elementId}`, connection]));
         for (const [index, connection] of connections.entries()) {
           const prior = previous.get(`${connection.element.kind}:${connection.element.id}`);
+          const role = cutMarker && connection.element.id === box.id ? (item.id === cutMarker.cableId ? 'END' : 'START') : connection.role;
           if (prior) await tx.cableConnection.update({ where: { id: prior.id }, data: { sequence: index, role: connection.role } });
-          else await tx.cableConnection.create({ data: { cableId: item.id, elementType: 'MANGA', elementId: box.id, sequence: index, role: connection.role, fiberFrom: 1, fiberTo: item.fiberCount } });
+          else await tx.cableConnection.create({ data: { cableId: item.id, elementType: 'MANGA', elementId: box.id, sequence: index, role, fiberFrom: 1, fiberTo: item.fiberCount } });
         }
+        if (cutMarker) await tx.cable.update({ where: { id: item.id }, data: item.id === cutMarker.cableId ? { endNodeType: 'MANGA', endNodeId: box.id } : { startNodeType: 'MANGA', startNodeId: box.id } });
         const wkt = `LINESTRING(${path.map((point) => `${point.lng} ${point.lat}`).join(',')})`;
         await tx.$executeRaw`UPDATE cables SET geometry = ST_SetSRID(ST_GeomFromText(${wkt}), 4326), "calculatedLengthMeters" = ST_Length(ST_SetSRID(ST_GeomFromText(${wkt}), 4326)::geography) WHERE id = ${item.id}`;
       }

@@ -6,10 +6,54 @@ import { closestPointOnPath, distanceMeters, snapPathToElements, type LocatedEle
 import { positionOnCable, splitCablePath } from './cut-geometry.js';
 import { SplitCableDto } from './dto/split-cable.dto.js';
 import { planOpticalCut } from './cut-optical-plan.js';
+import { pendingCutMarkers } from './cut-markers.js';
+import { findHistoricalCutCandidates, identifiableHistoricalCuts } from './historical-cut-candidates.js';
+import { ConfirmHistoricalCutDto } from './dto/confirm-historical-cut.dto.js';
 
 @Injectable()
 export class CableCutService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async pendingMarkers() {
+    const [recorded, candidates] = await Promise.all([
+      this.prisma.cableRouteNode.findMany({ where: { nodeType: 'CUT_MARKER', cable: { deletedAt: null } } }),
+      findHistoricalCutCandidates(this.prisma),
+    ]);
+    const inferred = identifiableHistoricalCuts(candidates, recorded).map(item => ({ id: `inferred:${item.leftId}:${item.rightId}`, cableId: item.leftId, nodeId: item.rightId, latitude: item.latitude, longitude: item.longitude, inferred: true }));
+    const markers = [...recorded, ...inferred];
+    if (!markers.length) return [];
+    const cableIds = [...new Set(markers.flatMap(marker => [marker.cableId, marker.nodeId]))];
+    const [cables, connections, fibers] = await Promise.all([
+      this.prisma.cable.findMany({ where: { id: { in: cableIds }, deletedAt: null }, select: { id: true, code: true, fiberCount: true } }),
+      this.prisma.cableConnection.findMany({ where: { cableId: { in: cableIds }, elementType: 'MANGA' }, select: { cableId: true, elementId: true } }),
+      this.prisma.fiber.findMany({ where: { cableId: { in: cableIds }, deletedAt: null, cable: { deletedAt: null } }, select: { id: true, cableId: true } }),
+    ]);
+    const boxIds = [...new Set(connections.map(connection => connection.elementId))];
+    const [boxes, links] = boxIds.length ? await Promise.all([
+      this.prisma.box.findMany({ where: { id: { in: boxIds }, deletedAt: null, type: 'MANGA', mangaType: 'EMPALME', status: 'ACTIVE' }, select: { id: true, latitude: true, longitude: true } }),
+      this.prisma.opticalConnection.findMany({ where: { deletedAt: null, status: 'ACTIVE', connectionType: 'DIRECT', sourceTermination: { entityType: 'FIBER', boxId: { in: boxIds } }, targetTermination: { entityType: 'FIBER', boxId: { in: boxIds } } }, select: { sourceFiberId: true, targetFiberId: true, sourceTermination: { select: { boxId: true } }, targetTermination: { select: { boxId: true } } } }),
+    ]) : [[], []];
+    const direct = links.flatMap(link => link.sourceFiberId && link.targetFiberId && link.sourceTermination.boxId && link.sourceTermination.boxId === link.targetTermination.boxId ? [{ boxId: link.sourceTermination.boxId, sourceFiberId: link.sourceFiberId, targetFiberId: link.targetFiberId }] : []);
+    return pendingCutMarkers(markers, cables, connections, boxes, fibers, direct);
+  }
+
+  async confirmHistorical(dto: ConfirmHistoricalCutDto) {
+    if (dto.leftCableId === dto.rightCableId) throw new BadRequestException('Selecciona dos tramos diferentes.');
+    return this.prisma.$transaction(async tx => {
+      const ids = [dto.leftCableId, dto.rightCableId].sort();
+      await tx.$queryRaw`SELECT id FROM cables WHERE id IN (${ids[0]}, ${ids[1]}) AND "deletedAt" IS NULL ORDER BY id FOR UPDATE`;
+      const existing = await tx.cableRouteNode.findFirst({ where: { nodeType: 'CUT_MARKER', cableId: dto.leftCableId, nodeId: dto.rightCableId } });
+      if (existing) return { id: existing.id };
+      const [markers, candidates] = await Promise.all([
+        tx.cableRouteNode.findMany({ where: { nodeType: 'CUT_MARKER', cable: { deletedAt: null } } }),
+        findHistoricalCutCandidates(tx),
+      ]);
+      const candidate = identifiableHistoricalCuts(candidates, markers).find(item => item.leftId === dto.leftCableId && item.rightId === dto.rightCableId);
+      if (!candidate) throw new ConflictException('Ya no se puede identificar este corte con seguridad. Actualiza el mapa.');
+      const created = await tx.cableRouteNode.create({ data: { cableId: candidate.leftId, nodeId: candidate.rightId, nodeType: 'CUT_MARKER', sequence: 0, latitude: candidate.latitude, longitude: candidate.longitude } });
+      return { id: created.id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
+  }
 
   private async slackPlan(tx: Prisma.TransactionClient, cableId: string, path: { lat: number; lng: number }[], cut: { lat: number; lng: number }, layout: { shared?: { elementId: string; elementType: string }; leftRows: Array<{ elementId: string; elementType: string }>; rightRows: Array<{ elementId: string; elementType: string }> }) {
     const records = await tx.cableSlack.findMany({ where: { cableId } });
@@ -100,8 +144,9 @@ export class CableCutService {
       const { point, left, right, vertexByDevice, leftRows, rightRows, shared, edge } = layout;
       const fibers = cable.tubes.flatMap(tube => tube.fibers);
       const fiberIds = fibers.map(fiber => fiber.id);
-      const [routeNode, reservations, segments, opticalConnections, terminations, deletedFiber, deletedTube] = await Promise.all([
-        tx.cableRouteNode.findFirst({ where: { cableId: id } }),
+      const [routeNode, markers, reservations, segments, opticalConnections, terminations, deletedFiber, deletedTube] = await Promise.all([
+        tx.cableRouteNode.findFirst({ where: { cableId: id, nodeType: { not: 'CUT_MARKER' } } }),
+        tx.cableRouteNode.findMany({ where: { nodeType: 'CUT_MARKER', OR: [{ cableId: id }, { nodeId: id }] } }),
         tx.fiberReservation.findMany({ where: { fiberId: { in: fiberIds }, status: 'ACTIVE' } }),
         tx.fiberSegment.findMany({ where: { fiberId: { in: fiberIds } } }),
         tx.opticalConnection.findMany({ where: { OR: [{ sourceFiberId: { in: fiberIds } }, { targetFiberId: { in: fiberIds } }, { sourceTermination: { entityType: 'FIBER', entityId: { in: fiberIds } } }, { targetTermination: { entityType: 'FIBER', entityId: { in: fiberIds } } }] }, include: { sourceTermination: true, targetTermination: true } }),
@@ -117,6 +162,13 @@ export class CableCutService {
       const deviceKey = (connection: { elementType: string; elementId: string }) => `${connection.elementType === 'ODF' ? 'ODF' : 'BOX'}:${connection.elementId}`;
       const opticalPlan = planOpticalCut({ fiberIds, leftDevices: leftRows.map(deviceKey), rightDevices: rightRows.map(deviceKey), sharedDevice: shared ? deviceKey(shared) : undefined, fiberTerminations: terminations, links: opticalConnections, segments, segmentTerminations });
       const plan = await this.slackPlan(tx, id, path, point, layout);
+      const cutPosition = positionOnCable(path, point);
+      const markerSides = markers.map(marker => {
+        if (marker.latitude === null || marker.longitude === null) throw new ConflictException('Una marca de corte anterior no tiene ubicación. No se modificó el cable.');
+        const position = positionOnCable(path, { lat: Number(marker.latitude), lng: Number(marker.longitude) });
+        if (Math.abs(position - cutPosition) < 1) throw new ConflictException('Ya hay un corte en este punto. Selecciona otra ubicación.');
+        return { marker, right: position > cutPosition };
+      });
       const allocations = new Map((dto.slackAllocations ?? []).map(allocation => [allocation.slackId, allocation]));
       if (allocations.size !== (dto.slackAllocations ?? []).length || allocations.size !== plan.filter(item => item.side === 'CUT').length) throw new BadRequestException('Indica los metros que quedan en cada tramo para todas las reservas en el punto de corte.');
       for (const [slackId, allocation] of allocations) {
@@ -142,6 +194,11 @@ export class CableCutService {
       let code = `${cable.code}-2`;
       for (let n = 3; await tx.cable.findUnique({ where: { code_projectId: { code, projectId: cable.projectId } } }); n++) code = `${cable.code}-${n}`;
       const created = await tx.cable.create({ data: { projectId: cable.projectId, code, name: cable.name, type: cable.type, manufacturerId: cable.manufacturerId, model: cable.model, fiberCount: cable.fiberCount, tubeCount: cable.tubeCount, fibersPerTube: cable.fibersPerTube, installationType: cable.installationType, status: cable.status, startNodeType: shared?.elementType ?? null, startNodeId: shared?.elementId ?? null, endNodeType: cable.endNodeType, endNodeId: cable.endNodeId, description: cable.description, color: cable.color } });
+      for (const { marker, right: belongsRight } of markerSides) {
+        if (!belongsRight) continue;
+        await tx.cableRouteNode.update({ where: { id: marker.id }, data: { ...(marker.cableId === id ? { cableId: created.id } : {}), ...(marker.nodeId === id ? { nodeId: created.id } : {}) } });
+      }
+      await tx.cableRouteNode.create({ data: { cableId: id, nodeType: 'CUT_MARKER', nodeId: created.id, sequence: 0, latitude: point.lat, longitude: point.lng } });
       for (const entry of plan) {
         if (entry.side === 'RIGHT') await tx.cableSlack.update({ where: { id: entry.record.id }, data: { cableId: created.id } });
         if (entry.side === 'CUT') {

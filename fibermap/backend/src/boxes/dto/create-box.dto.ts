@@ -24,6 +24,7 @@ export class CreateBoxDto {
 
   @IsOptional() @IsString() @IsNotEmpty() cableId?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsString({ each: true }) @IsNotEmpty({ each: true }) additionalCableIds?: string[];
+  @IsOptional() @IsString() @IsNotEmpty() cutMarkerId?: string;
 }
 
 export class UpdateBoxDto {
