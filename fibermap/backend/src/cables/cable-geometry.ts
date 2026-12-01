@@ -12,6 +12,10 @@ export interface LocatedElement extends LatLng {
 
 export interface SnappedPoint extends LatLng {
   element?: LocatedElement;
+  pole?: {
+    id: string;
+    code: string;
+  };
 }
 
 const METERS_PER_DEG_LAT = 110_540;
@@ -49,7 +53,7 @@ export function nearestWithin<T extends LatLng>(point: LatLng, candidates: T[], 
 // clickeado sobre él, no se conecta: el trazado solo conecta lo que el usuario marcó con un clic
 // (sobre el dispositivo o sobre un poste a su lado), nunca algo que la línea "pasa cerca" sin querer.
 // Cada dispositivo aparece una sola vez, en el vértice del trazado donde queda más cerca.
-export function snapPathToElements(points: LatLng[], elements: LocatedElement[], tolerance: number): SnappedPoint[] {
+export function snapPathToElements(points: SnappedPoint[], elements: LocatedElement[], tolerance: number): SnappedPoint[] {
   if (points.length < 2) return points.map((p) => ({ ...p }));
 
   const vertexOwner = new Map<number, { element: LocatedElement; distance: number }>();
@@ -75,7 +79,9 @@ export function snapPathToElements(points: LatLng[], elements: LocatedElement[],
 
   return points.map((point, index) => {
     const owner = vertexOwner.get(index);
-    return owner ? { lat: owner.element.lat, lng: owner.element.lng, element: owner.element } : { ...point };
+          return owner
+        ? { ...point, lat: owner.element.lat, lng: owner.element.lng, element: owner.element }
+        : { ...point };
   });
 }
 

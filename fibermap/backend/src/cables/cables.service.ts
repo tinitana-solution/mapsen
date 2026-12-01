@@ -18,6 +18,7 @@ import {
 } from '../domain/network-rules.js';
 import {
   connectionsFromPath,
+  distanceMeters,
   nearestWithin,
   snapPathToElements,
   type ConnectionPoint,
@@ -47,6 +48,42 @@ export class CablesService {
           "calculatedLengthMeters" = ST_Length(ST_SetSRID(ST_GeomFromText(${wkt}), 4326)::geography)
       WHERE id = ${cableId}
     `;
+  }
+
+    // Guarda los postes y dispositivos en el orden del recorrido de la fibra.
+  private async syncRouteNodes(cableId: string, path: SnappedPoint[]) {
+    const nodes = path.map((point, sequence) => {
+      const node = point.element
+        ? { nodeType: point.element.kind, nodeId: point.element.id }
+        : point.pole
+          ? { nodeType: 'POLE', nodeId: point.pole.id }
+          : null;
+
+      if (!node) {
+        throw new BadRequestException(
+          `No se pudo identificar el nodo ${sequence + 1} del recorrido.`,
+        );
+      }
+
+      return {
+        cableId,
+        sequence,
+        nodeType: node.nodeType,
+        nodeId: node.nodeId,
+        latitude: point.lat,
+        longitude: point.lng,
+        distanceFromPrevious:
+          sequence === 0 ? null : distanceMeters(path[sequence - 1], point),
+      };
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.cableRouteNode.deleteMany({ where: { cableId } });
+
+      await tx.cableRouteNode.createMany({
+        data: nodes,
+      });
+    });
   }
 
   // Color de un hilo (por su posición dentro del buffer) o de un buffer (por su número).
@@ -154,7 +191,16 @@ export class CablesService {
       // Un clic sobre un dispositivo llega con su centro exacto: se respeta tal cual (no se mueve a un poste).
       if (nearestWithin(point, elements, CENTER_TOLERANCE_METERS)) return { lat: point.lat, lng: point.lng };
       const pole = hits[index];
-      if (pole) return { lat: pole.lat, lng: pole.lng };
+      if (pole) {
+       return {
+       lat: pole.lat,
+       lng: pole.lng,
+       pole: {
+        id: pole.id,
+        code: pole.code,
+    },
+  };
+}
       offPole.push(index + 1);
       return { lat: point.lat, lng: point.lng };
     });
@@ -294,6 +340,7 @@ export class CablesService {
     });
 
     await this.setGeometry(cable.id, path);
+    await this.syncRouteNodes(cable.id, path);
     await this.syncConnections(cable.id, cable.fiberCount, connections);
 
     return this.findOne(cable.id);
@@ -577,6 +624,7 @@ export class CablesService {
 
     if (resolved) {
       await this.setGeometry(id, resolved.path);
+      await this.syncRouteNodes(id, resolved.path);
       await this.syncConnections(id, updated.fiberCount, resolved.connections);
     }
 
