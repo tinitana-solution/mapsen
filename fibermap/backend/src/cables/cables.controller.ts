@@ -3,10 +3,13 @@ import { CablesService } from './cables.service.js';
 import { CreateCableDto } from './dto/create-cable.dto.js';
 import { UpdateCableDto } from './dto/update-cable.dto.js';
 import { UpdateCableConnectionDto } from './dto/update-cable-connection.dto.js';
+import { CableCutService } from './cable-cut.service.js';
+import { SplitCableDto } from './dto/split-cable.dto.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
 
 @Controller('cables')
 export class CablesController {
-  constructor(private readonly cablesService: CablesService) {}
+  constructor(private readonly cablesService: CablesService, private readonly cableCutService: CableCutService) {}
 
   @Post()
   create(@Body() createCableDto: CreateCableDto) {
@@ -37,6 +40,14 @@ export class CablesController {
   reconnect(@Param('id') id: string) {
     return this.cablesService.reconnect(id);
   }
+
+  @Roles('ADMIN', 'OPERATOR')
+  @Post(':id/split')
+  split(@Param('id') id: string, @Body() dto: SplitCableDto) { return this.cableCutService.split(id, dto); }
+
+  @Roles('ADMIN', 'OPERATOR')
+  @Post(':id/split-preview')
+  splitPreview(@Param('id') id: string, @Body() dto: SplitCableDto) { return this.cableCutService.preview(id, dto); }
 
   @Patch(':id/connections/:connectionId')
   updateConnection(

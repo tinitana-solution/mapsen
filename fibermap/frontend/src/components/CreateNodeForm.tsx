@@ -21,11 +21,12 @@ interface CreateNodeFormProps {
   kind: ElementKind;
   initialMangaType?: string;
   cableId?: string;
+  additionalCables?: Array<{ id: string; code: string }>;
   onClose: () => void;
   onSave: (values: NewElementValues) => Promise<void>;
 }
 
-export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, onClose, onSave }: CreateNodeFormProps) {
+export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, additionalCables = [], onClose, onSave }: CreateNodeFormProps) {
   // El formulario queda anclado a la derecha del mapa; se puede arrastrar y recuerda dónde se dejó.
   const drag = useDraggablePanel('fibermap.createForm.position');
   const [name, setName] = useState('');
@@ -35,6 +36,7 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, onCl
   const [capacity, setCapacity] = useState(kind === 'ODF' ? 24 : 12);
   const [mangaType, setMangaType] = useState(initialMangaType ?? 'DISTRIBUCION');
   const [splitterRatio, setSplitterRatio] = useState('1:8');
+  const [additionalCableIds, setAdditionalCableIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const titleId = useId();
@@ -61,7 +63,8 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, onCl
         capacity,
         mangaType,
         splitterRatio,
-        cableId: mangaType === 'EMPALME' ? cableId : undefined,
+        cableId,
+        additionalCableIds: cableId && additionalCableIds.length ? additionalCableIds : undefined,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar');
@@ -113,6 +116,7 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, onCl
       </div>
       <form onSubmit={handleSubmit} className="modal-body">
         <p className="form-help">{ELEMENT_HELP[kind]}</p>
+        {cableId && additionalCables.length > 0 && <fieldset className="form-group additional-cables"><legend>Otras fibras en este punto</legend><small>Selecciona las fibras que quieres conectar a la manga.</small>{additionalCables.map(cable => <label key={cable.id}><input type="checkbox" checked={additionalCableIds.includes(cable.id)} onChange={event => { const checked = event.target.checked; setAdditionalCableIds(current => checked ? [...current, cable.id] : current.filter(id => id !== cable.id)); }} /> {cable.code}</label>)}</fieldset>}
 
         <div className="form-group">
           <label htmlFor={id('name')}>Código / Nombre</label>

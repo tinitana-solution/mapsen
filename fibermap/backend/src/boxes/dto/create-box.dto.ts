@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsLatitude, IsLongitude, IsNotEmpty, IsOptional, IsString, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsIn, IsInt, IsLatitude, IsLongitude, IsNotEmpty, IsOptional, IsString, ValidateIf } from 'class-validator';
 
 // Campos que pueden omitirse pero nunca enviarse como null (la columna es obligatoria).
 const omittable = () => ValidateIf((_, value) => value !== undefined);
@@ -23,6 +23,7 @@ export class CreateBoxDto {
   @Type(() => Number) @IsLongitude() lng!: number;
 
   @IsOptional() @IsString() @IsNotEmpty() cableId?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsString({ each: true }) @IsNotEmpty({ each: true }) additionalCableIds?: string[];
 }
 
 export class UpdateBoxDto {

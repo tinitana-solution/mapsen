@@ -8,8 +8,10 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapPin, Activity, Settings, Server, LogOut, Users, ChevronDown, ChevronUp, Menu, X, LayoutDashboard, Upload, GripVertical } from 'lucide-react';
 import { useDraggablePanel } from './lib/useDraggablePanel';
 import { reserveTarget } from './lib/reserveSelection';
+import { closestFiberPoint } from './lib/closestFiber';
 import { MapToolbar } from './components/MapToolbar';
 import { CreateNodeForm } from './components/CreateNodeForm';
+import CutActionsMenu, { CutCableChoice } from './components/CutActionsMenu';
 import { ElementPropertiesPanel } from './components/ElementPropertiesPanel';
 import NodesPage from './components/NodesPage';
 import ClientsPage from './components/ClientsPage';
@@ -134,7 +136,10 @@ function App() {
   const [activeTab, setActiveTab] = useState('map');
   const [activeTool, setActiveTool] = useState('select');
   const [mapClickCoord, setMapClickCoord] = useState<{lng: number, lat: number, x: number, y: number, cableId?: string} | null>(null);
-  const [cutPoint, setCutPoint] = useState<{ cableId: string; code: string; lat: number; lng: number } | null>(null);
+  const [cutPoint, setCutPoint] = useState<{ cableId: string; code: string; lat: number; lng: number; deviceId?: string; deviceType?: ElementKind } | null>(null);
+  const [cutCandidates, setCutCandidates] = useState<{ lat: number; lng: number; code: string; deviceId: string; deviceType: ElementKind; cables: FiberRecord[] } | null>(null);
+  const [cutPreparingManga, setCutPreparingManga] = useState(false);
+  const [cutBusy, setCutBusy] = useState(false);
   const [selectedElement, setSelectedElement] = useState<NetworkElement | null>(null);
   const [selectedCable, setSelectedCable] = useState<CableSelection | null>(null);
   const [connectionsTableTarget, setConnectionsTableTarget] = useState<{ kind: ElementKind; id: string; integrationMode?: 'auto' | 'manual' } | null>(null);
@@ -147,6 +152,7 @@ function App() {
   const [elements, setElements] = useState<NetworkElement[]>([]);
   const [poles, setPoles] = useState<ImportedPole[]>([]);
   const [cables, setCables] = useState<FiberRecord[]>([]);
+  const [integrationCandidates, setIntegrationCandidates] = useState<Array<{ id: string; code: string }>>([]);
   const cableHistory = useHistory<RoutePoint[]>([]);
   const { value: cablePoints, set: setCablePoints } = cableHistory;
   const [cableCursor, setCableCursor] = useState<{ lat: number; lng: number } | null>(null);
@@ -181,13 +187,14 @@ function App() {
 
   const isReserving = activeTool === 'reserve';
   const isTracing = activeTool === 'add-cable';
+  const isIntegrating = activeTool.startsWith('fiber-operation-integracion-');
   const separatedCables = useMemo(() => separateCableSegments([
     ...cables.filter(cable => cable.path?.length >= 2).map(cable => ({ id: cable.id, path: cable.path })),
     ...(isTracing && cablePoints.length >= 2 ? [{ id: '__draft__', path: cablePoints }] : []),
   ]), [cables, cablePoints, isTracing]);
   const placingKind = TOOL_KIND[activeTool] ?? null;
   // Con estas herramientas los clics se imantan a los postes, así que se dibujan aunque estén ocultos en Ajustes.
-  const snappingPoles = isTracing || isReserving || !!pathEdit || placingKind === 'NAP' || placingKind === 'MANGA';
+  const snappingPoles = isTracing || isReserving || isIntegrating || !!pathEdit || placingKind === 'NAP' || placingKind === 'MANGA';
 
   useEffect(() => {
     if (!isTracing) {
@@ -358,11 +365,13 @@ function App() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (cutBusy) return;
       if (pathEdit) {
         pathHistory.reset(null);
         setPathError(null);
-      } else if (activeTool === 'reserve' || activeTool === 'fiber-operation-corte' || activeTool.startsWith('fiber-operation-integracion-') || (activeTool === 'fiber-operation-sangrado' && !mapClickCoord)) {
+      } else if (activeTool === 'reserve' || activeTool === 'fiber-operation-corte' || (activeTool.startsWith('fiber-operation-integracion-') && !mapClickCoord) || (activeTool === 'fiber-operation-sangrado' && !mapClickCoord)) {
         setCutPoint(null);
+        setCutCandidates(null);
         setActiveTool('select');
       } else if (activeTool === 'add-cable') {
         cableHistory.reset([]);
@@ -378,7 +387,7 @@ function App() {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [activeTool, mapClickCoord, selectedElement, sidebarOpen, pathEdit]);
+  }, [activeTool, mapClickCoord, selectedElement, sidebarOpen, pathEdit, cutBusy]);
 
   useEffect(() => {
     if (!user) return;
@@ -468,6 +477,8 @@ function App() {
     setSelectedElement(null);
     setMapClickCoord(null);
     setCutPoint(null);
+    setCutCandidates(null);
+    setIntegrationCandidates([]);
     setActiveTool('select');
     setPathError(null);
     const original = cable.path.map(({ lat, lng }) => ({ lat, lng }));
@@ -575,9 +586,12 @@ function App() {
   };
 
   const selectMapTool = (tool: string) => {
-    if (savingRoute) return;
+    if (savingRoute || cutBusy) return;
     setMapClickCoord(null);
     setCutPoint(null);
+    setCutCandidates(null);
+    setCutPreparingManga(false);
+    setIntegrationCandidates([]);
     setSelectedElement(null);
     setSelectedCable(null);
     setMapHint(null);
@@ -590,6 +604,7 @@ function App() {
   };
 
   const handleMapClick = (e: any) => {
+    if (cutBusy) return;
     if (isReserving) {
       const match = mapRef.current && nearestPole(poleIndex, e.point, SNAP_RADIUS_PX, mapRef.current);
       const pole = match && poles.find(item => item.id === match.id);
@@ -635,11 +650,20 @@ function App() {
           closest = { lat: projected.lat, lng: projected.lng, distance };
         }
       }
-      if (closest) { setCutPoint({ cableId: cable.id, code: cable.code, lat: closest.lat, lng: closest.lng }); setMapHint(null); }
+      if (closest) { setCutCandidates(null); setCutPoint({ cableId: cable.id, code: cable.code, lat: closest.lat, lng: closest.lng }); setMapHint(null); }
       return;
     }
-    if (activeTool.startsWith('fiber-operation-integracion-')) {
-      setMapHint('Selecciona una manga de distribución para abrir su tabla de conexiones.');
+    if (isIntegrating) {
+      const cable = cables.find(item => item.id === cableId);
+      const clicked = { lat: e.lngLat.lat as number, lng: e.lngLat.lng as number };
+      const closest = cable && closestFiberPoint(clicked, cable.path);
+      const pole = !cable ? snapToPole(clicked.lat, clicked.lng) : null;
+      if (!closest && !pole) { setMapHint('Selecciona una manga existente, una fibra o un poste para crear una manga.'); return; }
+      const point = closest?.point ?? pole!;
+      setIntegrationCandidates(cable ? cables.filter(item => item.id !== cable.id && (!item.projectId || !cable.projectId || item.projectId === cable.projectId) && (closestFiberPoint(point, item.path)?.distance ?? Infinity) <= 1.8).map(item => ({ id: item.id, code: item.code })) : []);
+      const screen = mapRef.current?.project([point.lng, point.lat]) ?? e.point;
+      setMapHint(null);
+      setMapClickCoord({ ...point, x: screen.x, y: screen.y, cableId: cable?.id });
       return;
     }
     if (activeTool === 'fiber-operation-sangrado' && !cableId) {
@@ -754,10 +778,13 @@ function App() {
   };
 
   const handleSaveNode = async (values: NewElementValues) => {
-    if (!mapClickCoord || !placingKind) return;
+    const kind = isIntegrating ? 'MANGA' : placingKind;
+    if (!mapClickCoord || !kind) return;
     // Errors propagate to the form, which shows them inline next to the fields.
-    const created = await createElement(placingKind, values);
+    const created = await createElement(kind, values);
+    if (cutPreparingManga) { setCutPreparingManga(false); setCutPoint(null); }
     if (activeTool === 'fiber-operation-sangrado') setConnectionsTableTarget({ kind: 'MANGA', id: created.id });
+    if (isIntegrating) setConnectionsTableTarget({ kind: 'MANGA', id: created.id, integrationMode: activeTool.endsWith('-auto') ? 'auto' : 'manual' });
     setSelectedElement(created);
     setMapClickCoord(null);
     setActiveTool('select');
@@ -939,7 +966,7 @@ function App() {
               onMouseUp={handleMapMouseUp}
               onMouseMove={handleMapMouseMove}
               onMoveEnd={schedulePoleFetch}
-              cursor={isTracing || activeTool === 'fiber-operation-corte' ? 'crosshair' : pathEdit ? 'copy' : undefined}
+              cursor={isTracing || isIntegrating || activeTool === 'fiber-operation-corte' ? 'crosshair' : pathEdit ? 'copy' : undefined}
               dragPan={!isTracing}
               dragRotate={!isTracing}
               keyboard={false}
@@ -966,9 +993,17 @@ function App() {
                   anchor="center"
                   onClick={(e) => {
                     e.originalEvent.stopPropagation();
-                    if (activeTool === 'fiber-operation-corte') { setMapHint('Haz clic sobre el trazado de una fibra para seleccionar el punto.'); return; }
+                    if (cutBusy) return;
+                    if (activeTool === 'fiber-operation-corte') {
+                      const connected = cables.filter(cable => cable.deviceConnections?.some(connection => connection.element?.id === el.id && connection.element.kind === el.kind));
+                      setCutPoint(null);
+                      if (connected.length === 1) { setCutCandidates(null); setCutPoint({ cableId: connected[0].id, code: connected[0].code, lat: el.lat, lng: el.lng, deviceId: el.id, deviceType: el.kind }); setMapHint(null); }
+                      else if (connected.length > 1) { setCutCandidates({ lat: el.lat, lng: el.lng, code: el.code, deviceId: el.id, deviceType: el.kind, cables: connected }); setMapHint(null); }
+                      else { setCutCandidates(null); setMapHint('Este dispositivo no tiene una fibra conectada. Selecciona un tramo de fibra.'); }
+                      return;
+                    }
                     if (activeTool.startsWith('fiber-operation-integracion-')) {
-                      if (el.kind === 'MANGA' && el.raw?.mangaType === 'DISTRIBUCION') { setConnectionsTableTarget({ kind: 'MANGA', id: el.id, integrationMode: activeTool.endsWith('-auto') ? 'auto' : 'manual' }); setActiveTool('select'); setMapHint(null); }
+                      if (el.kind === 'MANGA' && el.raw?.mangaType === 'DISTRIBUCION') { setConnectionsTableTarget({ kind: 'MANGA', id: el.id, integrationMode: activeTool.endsWith('-auto') ? 'auto' : 'manual' }); setMapClickCoord(null); setIntegrationCandidates([]); setActiveTool('select'); setMapHint(null); }
                       else setMapHint('Selecciona una manga de distribución para configurar sus splitters.');
                       return;
                     }
@@ -1007,13 +1042,13 @@ function App() {
 
               {!isTracing && !pathEdit && elements.filter(el => (el.kind === 'NAP' || el.kind === 'MANGA') && boxSlacks.some(record => record.boxId === el.id)).map(el => (
                 <Marker key={`slack-${el.id}`} longitude={el.lng} latitude={el.lat} anchor="center" offset={[23, -15]}>
-                  <button type="button" className="slack-marker" title={`Reservas de cable de ${el.code}`} aria-label={`Ver reservas de cable de ${el.code}`} onClick={event => { event.stopPropagation(); setSlackBox(el); if (isReserving) setActiveTool('select'); }}><InfinityIcon size={21} aria-hidden="true" /></button>
+                  <button type="button" className="slack-marker" title={`Reservas de cable de ${el.code}`} aria-label={`Ver reservas de cable de ${el.code}`} onClick={event => { event.stopPropagation(); if (cutBusy) return; setSlackBox(el); if (isReserving) setActiveTool('select'); }}><InfinityIcon size={21} aria-hidden="true" /></button>
                 </Marker>
               ))}
 
               {!isTracing && !pathEdit && poleSlacks.map(pole => (
                 <Marker key={`pole-slack-${pole.id}`} longitude={Number(pole.longitude)} latitude={Number(pole.latitude)} anchor="center" offset={[18, -15]}>
-                  <button type="button" className="slack-marker" title={`Reservas del poste ${pole.code}`} aria-label={`Ver reservas del poste ${pole.code}`} onClick={event => { event.stopPropagation(); setSlackPole(pole); setActiveTool('select'); }}><InfinityIcon size={21} aria-hidden="true" /></button>
+                  <button type="button" className="slack-marker" title={`Reservas del poste ${pole.code}`} aria-label={`Ver reservas del poste ${pole.code}`} onClick={event => { event.stopPropagation(); if (cutBusy) return; setSlackPole(pole); setActiveTool('select'); }}><InfinityIcon size={21} aria-hidden="true" /></button>
                 </Marker>
               ))}
 
@@ -1191,20 +1226,21 @@ function App() {
                 </>
               )}
 
-              {mapClickCoord && placingKind && (
+              {mapClickCoord && (placingKind || isIntegrating) && (
                 <CreateNodeForm
-                  key={placingKind}
+                  key={`${isIntegrating ? 'integration' : placingKind}:${mapClickCoord.cableId ?? ''}:${mapClickCoord.lat}:${mapClickCoord.lng}`}
                   lng={mapClickCoord.lng}
                   lat={mapClickCoord.lat}
-                  kind={placingKind}
+                  kind={isIntegrating ? 'MANGA' : placingKind!}
                   initialMangaType={activeTool === 'add-manga-empalme' || activeTool === 'fiber-operation-sangrado' ? 'EMPALME' : 'DISTRIBUCION'}
                   cableId={mapClickCoord.cableId}
-                  onClose={() => setMapClickCoord(null)}
+                  additionalCables={isIntegrating ? integrationCandidates : undefined}
+                  onClose={() => { setMapClickCoord(null); if (cutPreparingManga) { setCutPreparingManga(false); setActiveTool('fiber-operation-corte'); } }}
                   onSave={handleSaveNode}
                 />
               )}
 
-              {activeTool === 'fiber-operation-corte' && cutPoint && <Marker longitude={cutPoint.lng} latitude={cutPoint.lat} anchor="center"><div className="cut-preview-marker" aria-label={`Punto seleccionado en ${cutPoint.code}`} /></Marker>}
+              {(activeTool === 'fiber-operation-corte' || cutPreparingManga) && cutPoint && <Marker longitude={cutPoint.lng} latitude={cutPoint.lat} anchor="center"><div className="cut-preview-marker" aria-label={`Punto seleccionado en ${cutPoint.code}`} /></Marker>}
 
               {selectedElement && activeTool === 'select' && (
                 <ElementPropertiesPanel
@@ -1225,8 +1261,23 @@ function App() {
                 <button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button>
               </div>
             )}
-            {activeTool === 'fiber-operation-corte' && <div className="map-hint reserve-guidance" role="status"><span>{cutPoint ? `Punto seleccionado en ${cutPoint.code}: ${cutPoint.lat.toFixed(6)}, ${cutPoint.lng.toFixed(6)}. Solo es una vista previa: todavía no se guarda ni interrumpe la fibra.` : 'Haz clic en la fibra para seleccionar el punto de corte.'}</span><button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button></div>}
-            {activeTool.startsWith('fiber-operation-integracion-') && <div className="map-hint reserve-guidance" role="status"><span>Integración {activeTool.endsWith('-auto') ? 'automática' : 'manual'}: selecciona una manga de distribución.</span><button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button></div>}
+            {activeTool === 'fiber-operation-corte' && !cutPoint && !cutCandidates && <div className="map-hint reserve-guidance" role="status"><span>Haz clic en una fibra o un dispositivo para seleccionar el punto de corte.</span><button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button></div>}
+            {activeTool === 'fiber-operation-corte' && cutCandidates && <CutCableChoice deviceCode={cutCandidates.code} cables={cutCandidates.cables} onCancel={() => setCutCandidates(null)} onChoose={(id) => { const cable = cutCandidates.cables.find(item => item.id === id); if (cable) setCutPoint({ cableId: cable.id, code: cable.code, lat: cutCandidates.lat, lng: cutCandidates.lng, deviceId: cutCandidates.deviceId, deviceType: cutCandidates.deviceType }); setCutCandidates(null); }} />}
+            {activeTool === 'fiber-operation-corte' && cutPoint && <CutActionsMenu key={`${cutPoint.cableId}:${cutPoint.lat}:${cutPoint.lng}:${cutPoint.deviceId ?? ''}`} cableCode={cutPoint.code} latitude={cutPoint.lat} longitude={cutPoint.lng}
+              onPreview={async () => { setCutBusy(true); try { return await readJson(await apiFetch(`/cables/${cutPoint.cableId}/split-preview`, { method: 'POST', body: JSON.stringify({ latitude: cutPoint.lat, longitude: cutPoint.lng, deviceId: cutPoint.deviceId, deviceType: cutPoint.deviceType }) }), 'No se pudieron consultar las reservas') as { reservations: Array<{ id: string; locationCode: string; locationType: string; meters: string }> }; } finally { setCutBusy(false); } }}
+              onSplit={async (slackAllocations) => {
+                setCutBusy(true);
+                try {
+                  const result = await readJson(await apiFetch(`/cables/${cutPoint.cableId}/split`, { method: 'POST', body: JSON.stringify({ latitude: cutPoint.lat, longitude: cutPoint.lng, deviceId: cutPoint.deviceId, deviceType: cutPoint.deviceType, slackAllocations }) }), 'No se pudo dividir la fibra') as { newCableCode: string };
+                  setCutPoint(null); setActiveTool('select'); setMapHint(null); await fetchCables(); void fetchSlacks();
+                  window.alert(`Cable dividido. Se creó ${result.newCableCode}; los dos tramos no están conectados entre sí.`);
+                } finally { setCutBusy(false); }
+              }}
+              onCreateManga={() => { const screen = mapRef.current?.project([cutPoint.lng, cutPoint.lat]); setCutPreparingManga(true); setMapClickCoord({ lng: cutPoint.lng, lat: cutPoint.lat, x: screen?.x ?? 0, y: screen?.y ?? 0, cableId: cutPoint.cableId }); setActiveTool('add-manga-empalme'); }}
+              onReserve={() => selectMapTool('reserve')}
+              onChooseAnother={() => { setCutPoint(null); setMapHint(null); }}
+              onCancel={() => selectMapTool('select')} />}
+            {isIntegrating && !mapClickCoord && <div className="map-hint reserve-guidance" role="status"><span>Integración {activeTool.endsWith('-auto') ? 'automática' : 'manual'}: selecciona una manga existente o haz clic en una fibra o poste para crearla.</span><button type="button" className="btn-secondary" onClick={() => selectMapTool('select')}>Cancelar</button></div>}
             {mapHint ? (
               <DismissibleAlert className="map-hint map-hint-warning" onClose={() => setMapHint(null)}>{mapHint}</DismissibleAlert>
             ) : (

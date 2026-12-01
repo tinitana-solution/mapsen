@@ -492,6 +492,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
           {loading && <p className="muted">Cargando...</p>}
           {error && <DismissibleAlert className="cable-inspector-error" onClose={() => setError(null)}>{error}</DismissibleAlert>}
           {notice && <p role="status">{notice}</p>}
+          {integrationMode && table && table.cables.length < 2 && <p role="status">Esta manga necesita al menos dos fibras conectadas para integrar. Traza o conecta la otra fibra y vuelve a abrir la tabla.</p>}
           {showIntegration && table && <section className="ordered-integration" aria-label="Integración automática en orden">
             <h3>Integración automática en orden</h3>
             <p>Los hilos se ordenan por número. Cada hilo de entrada alimenta un splitter; las salidas se reparten consecutivamente entre las entradas. Se crearán splitters 1:8 o 1:16 y no se modificarán hilos ya conectados.</p>
