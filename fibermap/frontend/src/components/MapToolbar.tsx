@@ -47,10 +47,10 @@ export function MapToolbar({ activeTool, onToolSelect }: MapToolbarProps) {
         <button type="button" onClick={() => { onToolSelect('add-manga-empalme'); setMangaMenuOpen(false); }}>Manga de empalme</button>
       </div>}
       {operationsOpen && <div className="manga-tool-menu fiber-operations-menu" role="group" aria-label="Operaciones de fibra">
-        <button type="button" onClick={() => { onToolSelect('fiber-operation-corte'); setOperationsOpen(false); }}><strong>Corte: seleccionar punto</strong><small>Ubica el punto sobre la fibra. El corte todavía no se guarda ni interrumpe la continuidad.</small></button>
+        <button type="button" onClick={() => { onToolSelect('fiber-operation-corte'); setOperationsOpen(false); }}><strong>Corte: seleccionar punto</strong><small>Selecciona el punto y revisa las opciones disponibles para ese cable.</small></button>
         <button type="button" onClick={() => { onToolSelect('fiber-operation-sangrado'); setOperationsOpen(false); }}><strong>Sangrado: preparar manga</strong><small>Coloca una manga de empalme sobre la fibra. El sangrado con splitter aún no está disponible.</small></button>
-        <button type="button" onClick={() => { onToolSelect('fiber-operation-integracion-auto'); setOperationsOpen(false); }}><strong>Integración automática en orden</strong><small>Distribuye los hilos por número y crea los splitters necesarios.</small></button>
-        <button type="button" onClick={() => { onToolSelect('fiber-operation-integracion-manual'); setOperationsOpen(false); }}><strong>Integración manual</strong><small>Selecciona los hilos y puertos de los splitters.</small></button>
+        <button type="button" onClick={() => { onToolSelect('fiber-operation-integracion-auto'); setOperationsOpen(false); }}><strong>Integración automática en orden</strong><small>Usa o crea una manga y distribuye los hilos por número.</small></button>
+        <button type="button" onClick={() => { onToolSelect('fiber-operation-integracion-manual'); setOperationsOpen(false); }}><strong>Integración manual</strong><small>Usa o crea una manga y selecciona los hilos y puertos.</small></button>
       </div>}
     </div>
   );

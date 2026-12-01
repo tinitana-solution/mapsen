@@ -35,9 +35,37 @@ describe('manga de empalme sobre una fibra', () => {
     expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
   });
 
-  it('rechaza una manga de distribución sobre el cable', async () => {
+  it('permite crear una manga de distribución sobre una fibra', async () => {
     const { service, tx } = setup();
-    await expect(service.create({ name: 'M-1', type: 'MANGA', mangaType: 'DISTRIBUCION', lat: 0, lng: 0, cableId: 'cable' })).rejects.toThrow('Solo una manga de empalme');
+    await service.create({ name: 'M-1', type: 'MANGA', mangaType: 'DISTRIBUCION', lat: .0005, lng: 0, cableId: 'cable' });
+    expect(tx.box.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ mangaType: 'DISTRIBUCION' }) }));
+    expect(tx.cableConnection.create).toHaveBeenCalledOnce();
+  });
+
+  it('conecta las fibras seleccionadas a la misma manga', async () => {
+    const { service, tx } = setup();
+    await service.create({ name: 'M-1', type: 'MANGA', mangaType: 'DISTRIBUCION', lat: .0005, lng: 0, cableId: 'cable', additionalCableIds: ['second'] });
+    expect(tx.cableConnection.create.mock.calls.map(([args]) => args.data.cableId)).toEqual(['cable', 'second']);
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+  });
+
+  it('rechaza fibras adicionales alejadas sin crear la manga', async () => {
+    const { service, tx } = setup();
+    tx.$queryRaw.mockImplementation(async (_query, id) => [{ geojson: JSON.stringify({ type: 'LineString', coordinates: id === 'second' ? [[1, 1], [1, 1.001]] : [[0, 0], [0, .001]] }) }]);
+    await expect(service.create({ name: 'M-1', type: 'MANGA', mangaType: 'DISTRIBUCION', lat: .0005, lng: 0, cableId: 'cable', additionalCableIds: ['second'] })).rejects.toThrow('deben pasar');
+    expect(tx.box.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza seleccionar la misma fibra dos veces', async () => {
+    const { service, tx } = setup();
+    await expect(service.create({ name: 'M-1', type: 'MANGA', mangaType: 'DISTRIBUCION', lat: .0005, lng: 0, cableId: 'cable', additionalCableIds: ['cable'] })).rejects.toThrow('misma fibra');
+    expect(tx.box.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza fibras adicionales de otro proyecto', async () => {
+    const { service, tx } = setup();
+    tx.cable.findUnique.mockImplementation(async ({ where }) => ({ id: where.id, projectId: where.id === 'second' ? 'otro' : 'project', fiberCount: 6, deletedAt: null }));
+    await expect(service.create({ name: 'M-1', type: 'MANGA', mangaType: 'DISTRIBUCION', lat: .0005, lng: 0, cableId: 'cable', additionalCableIds: ['second'] })).rejects.toThrow('mismo proyecto');
     expect(tx.box.create).not.toHaveBeenCalled();
   });
 

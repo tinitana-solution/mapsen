@@ -58,6 +58,11 @@
   color: var(--text-muted);
 }
 
+.additional-cables { margin: 0; padding: .65rem; border: 1px solid var(--border); border-radius: .4rem; }
+.additional-cables label { display: flex; align-items: center; gap: .5rem; }
+.additional-cables input[type="checkbox"] { width: auto; flex: none; }
+.additional-cables small { color: var(--text-muted); }
+
 .form-group input,
 .form-group select {
   background-color: var(--bg-dark);
