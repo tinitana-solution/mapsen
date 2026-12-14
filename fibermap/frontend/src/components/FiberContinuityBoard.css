@@ -1,3 +1,4 @@
+.splice-sheet-cable > header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .splice-sheet { margin: 1.75rem 0 0; border: 1px solid var(--border); border-radius: .75rem; overflow: hidden; background: #172338; }
 .splice-visibility { display: flex; flex-wrap: wrap; gap: .5rem; padding: .65rem 1rem; border-bottom: 1px solid var(--border); }
 .splice-visibility button { border: 1px solid #647997; border-radius: .35rem; padding: .4rem .65rem; color: #dbe7fb; background: transparent; cursor: pointer; font: inherit; }

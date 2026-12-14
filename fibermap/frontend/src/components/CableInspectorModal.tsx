@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
-import { ChevronDown, ChevronUp, Info, Link2, Maximize2, Pencil, RefreshCw, Route, Settings2, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Info, Link2, Maximize2, RefreshCw, Route, Settings2, Trash2, X } from 'lucide-react';
+import CableRenameButton from './CableRenameButton';
 import { apiFetch } from '../lib/api';
 import EditEntityModal from './EditEntityModal';
 import FiberConfigurationPanel from './FiberConfigurationPanel';
@@ -20,6 +21,7 @@ import DismissibleAlert from './DismissibleAlert';
 
 interface CableInspectorModalProps {
   cableId: string;
+  canEdit: boolean;
   onClose: () => void;
   // Cierra el inspector y activa el modo de edición del trazado en el mapa.
   onEditPath?: (cableId: string) => void;
@@ -76,15 +78,12 @@ function AccordionHeader({ panelId, open, onToggle, eyebrow, title, count }: Acc
   );
 }
 
-export default function CableInspectorModal({ cableId, onClose, onEditPath, onChanged, confirmDelete = true }: CableInspectorModalProps) {
+export default function CableInspectorModal({ cableId, canEdit, onClose, onEditPath, onChanged, confirmDelete = true }: CableInspectorModalProps) {
   const titleId = useId();
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [selectedFiberId, setSelectedFiberId] = useState<string | null>(null);
   const [expandTo, setExpandTo] = useState<number | null>(null);
   const [expanding, setExpanding] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [nameDraft, setNameDraft] = useState('');
-  const [savingName, setSavingName] = useState(false);
   const [configuringFiberId, setConfiguringFiberId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [initializing, setInitializing] = useState(false);
@@ -170,19 +169,6 @@ export default function CableInspectorModal({ cableId, onClose, onEditPath, onCh
     } finally { setExpanding(false); }
   };
 
-  // Cambia el nombre (código) de la fibra; no puede quedar vacío ni repetir el de otra fibra.
-  const saveName = async () => {
-    setSavingName(true); setError(null);
-    try {
-      await readJson(await apiFetch(`/cables/${cableId}`, { method: 'PATCH', body: JSON.stringify({ code: nameDraft.trim() }) }), 'No se pudo cambiar el nombre.');
-      setRenaming(false);
-      await load();
-      onChanged?.();
-    } catch (renameError) {
-      setError(renameError instanceof Error ? renameError.message : 'No se pudo cambiar el nombre.');
-    } finally { setSavingName(false); }
-  };
-
   const initialize = async () => {
     setInitializing(true); setError(null);
     try {
@@ -213,23 +199,16 @@ export default function CableInspectorModal({ cableId, onClose, onEditPath, onCh
         <header className="cable-inspector-header">
           <div>
             <p>Inspector de fibra</p>
-            {renaming && inspection ? (
-              <form className="cable-rename" onSubmit={(event) => { event.preventDefault(); saveName(); }}>
-                <label className="visually-hidden" htmlFor="cable-rename-input">Nombre de la fibra</label>
-                <input id="cable-rename-input" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} maxLength={80} autoFocus />
-                <button type="submit" className="btn-primary" disabled={savingName || !nameDraft.trim()}>{savingName ? 'Guardando...' : 'Guardar'}</button>
-                <button type="button" className="btn-secondary" onClick={() => setRenaming(false)} disabled={savingName}>Cancelar</button>
-              </form>
-            ) : (
-              <h2 id={titleId}>
-                {inspection?.cable.code ?? 'Cargando cable...'}
-                {inspection && (
-                  <button type="button" className="btn-icon icon-button cable-rename-btn" onClick={() => { setNameDraft(inspection.cable.code); setRenaming(true); }} aria-label="Cambiar el nombre de la fibra" title="Cambiar el nombre">
-                    <Pencil size={15} aria-hidden="true" />
-                  </button>
-                )}
-              </h2>
-            )}
+            <h2 id={titleId}>
+              {inspection?.cable.code ?? 'Cargando cable...'}
+              {canEdit && inspection && (
+                <CableRenameButton cableId={cableId} code={inspection.cable.code} disabled={loading}
+                  onRename={(_, code) => {
+                    setInspection({ ...inspection, cable: { ...inspection.cable, code } });
+                    onChanged?.();
+                  }} />
+              )}
+            </h2>
             <span>{inspection?.cable.name || 'Detalle de hilos y conexiones'}</span>
           </div>
           <button type="button" className="btn-icon icon-button" onClick={onClose} aria-label="Cerrar información del cable"><X size={19} /></button>
@@ -245,7 +224,7 @@ export default function CableInspectorModal({ cableId, onClose, onEditPath, onCh
             <div><small>Longitud</small><strong>{inspection.cable.calculatedLengthMeters ? `${Number(inspection.cable.calculatedLengthMeters).toFixed(1)} m` : '—'}</strong></div>
           </div>
 
-          <section className="cable-appearance-section" aria-label="Apariencia y trazado">
+          {canEdit && <section className="cable-appearance-section" aria-label="Apariencia y trazado">
             <div className="cable-path-actions">
               {onEditPath && (
                 <button type="button" className="btn-secondary cable-edit-path" onClick={() => onEditPath(cableId)}>
@@ -256,9 +235,9 @@ export default function CableInspectorModal({ cableId, onClose, onEditPath, onCh
                 <Trash2 size={15} aria-hidden="true" /> Eliminar fibra
               </button>
             </div>
-          </section>
+          </section>}
 
-          {(() => {
+          {canEdit && (() => {
             const larger = CABLE_FIBER_COUNTS.filter((count) => count > inspection.cable.fiberCount);
             if (larger.length === 0) return null;
             const target = expandTo !== null && larger.some((count) => count === expandTo) ? expandTo : larger[0];

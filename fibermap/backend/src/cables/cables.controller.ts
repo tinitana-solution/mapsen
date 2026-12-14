@@ -66,11 +66,13 @@ export class CablesController {
     return this.cablesService.updateConnection(id, connectionId, dto);
   }
 
+  @Roles('ADMIN', 'OPERATOR')
   @Patch(':id')
   update(@Param('id') id: string, @Body() updateCableDto: UpdateCableDto) {
     return this.cablesService.update(id, updateCableDto);
   }
 
+  @Roles('ADMIN', 'OPERATOR')
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.cablesService.remove(id);

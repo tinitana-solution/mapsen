@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Cable, GitFork } from 'lucide-react';
 import { fiberColorHex, fiberColorLabel, textOnColor } from '../lib/fiberColors';
+import CableRenameButton from './CableRenameButton';
 import './FiberContinuityBoard.css';
 
 export interface BoardFiber { id: string; number: number; color: string; status: string; service: string | null; description?: string | null; links?: string[]; }
@@ -21,6 +22,7 @@ interface Props {
   onRemoveSplice?: (connectionId: string) => Promise<void>;
   onOpenFusion?: () => void;
   onSaveDescription?: (fiber: BoardFiber, description: string) => Promise<void>;
+  onRenameCable?: (id: string, code: string) => Promise<void>;
   onCreateSplitter?: (ratio: '1:8' | '1:16', name: string) => Promise<void>;
   onRemoveSplitter?: (splitterId: string, splitterName: string, connectionCount: number) => Promise<void>;
   onConnect: (fiber: BoardFiber, cableCode: string, terminal: BoardTerminal) => Promise<void>;
@@ -67,7 +69,7 @@ export function FiberDescriptionInput({ fiber, disabled, onSave }: { fiber: Boar
   return <input className="splice-fiber-description" value={value} disabled={disabled || saving} placeholder="Descripción" aria-label={`Descripción del hilo ${fiber.number}`} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onChange={(event) => setValue(event.target.value)} onBlur={() => void commit()} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.preventDefault(); setValue(fiber.description ?? ''); } }} />;
 }
 
-export default function FiberContinuityBoard({ cables, terminals, directMappings = [], lastCreatedDirectId, showSplicePassThrough = false, busy = false, onSplice, onRemoveSplice, onOpenFusion, onSaveDescription, onCreateSplitter, onRemoveSplitter, onConnect }: Props) {
+export default function FiberContinuityBoard({ cables, terminals, directMappings = [], lastCreatedDirectId, showSplicePassThrough = false, busy = false, onSplice, onRemoveSplice, onOpenFusion, onSaveDescription, onRenameCable, onCreateSplitter, onRemoveSplitter, onConnect }: Props) {
   const boardRef = useRef<HTMLDivElement>(null);
   const fiberRefs = useRef(new Map<string, HTMLElement>());
   const terminalRefs = useRef(new Map<string, HTMLElement>());
@@ -305,7 +307,12 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
       <h3>{title}</h3>
       {sideCables.length === 0 && <p className="splice-sheet-empty">No hay fibras en este lado.</p>}
       {sideCables.map((cable) => <article className="splice-sheet-cable" key={`${side}-${cable.cableId}`}>
-        <header><Cable size={14} aria-hidden="true" /><strong>{cable.code}</strong><span>{side === 'IN' ? 'Entrada' : 'Salida'}</span></header>
+        <header>
+          <Cable size={14} aria-hidden="true" />
+          <strong title={cable.code}>{cable.code}</strong>
+          {onRenameCable && <CableRenameButton cableId={cable.cableId} code={cable.code} disabled={busy} onRename={onRenameCable} />}
+          <span>{side === 'IN' ? 'Entrada' : 'Salida'}</span>
+        </header>
         {cable.buffers.map((buffer) => <section className="splice-sheet-buffer" key={`${side}-${cable.cableId}-${buffer.number}`}>
           <h4>Buffer {buffer.number} · {fiberColorLabel(buffer.color)}</h4>
           {buffer.fibers.map((fiber) => {

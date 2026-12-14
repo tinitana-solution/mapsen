@@ -59,8 +59,4 @@
 .cable-fiber-list { flex: none; overflow: visible; }
 .cable-expand-controls select { padding: .45rem .6rem; color: #e2e8f0; background: #0f172a; border: 1px solid #475569; border-radius: .4rem; font-size: .8rem; }
 
-.cable-inspector-header h2 { display: flex; align-items: center; gap: .4rem; }
-.cable-rename { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .2rem 0; }
-.cable-rename input { min-width: 14rem; padding: .45rem .6rem; color: #f8fafc; background: #0f172a; border: 1px solid #475569; border-radius: .4rem; font-size: .95rem; }
-.cable-rename .btn-primary, .cable-rename .btn-secondary { padding: .4rem .7rem; font-size: .8rem; }
-.cable-rename-btn { color: #94a3b8; }
+.cable-inspector-header h2 { display: flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; }

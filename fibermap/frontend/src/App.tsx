@@ -442,6 +442,8 @@ function App() {
     return <AuthGate />;
   }
 
+  const canEditCable = user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR');
+
   const addCablePoint = (point: RoutePoint) => {
     if (savingRoute) return;
     setCablePoints((prev) => [...prev, point]);
@@ -1478,7 +1480,7 @@ function App() {
             </div>
 
             {selectedCable && (
-              <CableInspectorModal cableId={selectedCable.id} onClose={() => setSelectedCable(null)} onEditPath={startPathEdit} onChanged={fetchCables} confirmDelete={preferences.confirmDestructiveActions} />
+              <CableInspectorModal cableId={selectedCable.id} canEdit={canEditCable} onClose={() => setSelectedCable(null)} onEditPath={startPathEdit} onChanged={fetchCables} confirmDelete={preferences.confirmDestructiveActions} />
             )}
         </div>
 
@@ -1536,6 +1538,7 @@ function App() {
 
       {connectionsTableTarget && (
         <ConnectionsTableModal elementKind={connectionsTableTarget.kind} elementId={connectionsTableTarget.id} integrationMode={connectionsTableTarget.integrationMode}
+          canRename={canEditCable} onCablesChanged={fetchCables}
           onClose={() => { setConnectionsTableTarget(null); void fetchCutMarkers(); }}
           onTrace={(fiberId) => openTrace(connectionsTableTarget.kind, connectionsTableTarget.id, fiberId)} />
       )}

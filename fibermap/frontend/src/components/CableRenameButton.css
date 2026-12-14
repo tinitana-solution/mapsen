@@ -1,0 +1,22 @@
+.cable-rename-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  width: 1.65rem;
+  height: 1.65rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: .35rem;
+  background: transparent;
+  color: #93c5fd;
+  cursor: pointer;
+}
+.cable-rename-btn:hover:not(:disabled),
+.cable-rename-btn:focus-visible { background: #1e3a5f; border-color: currentColor; color: #dbeafe; }
+.cable-rename-btn:disabled { opacity: .55; cursor: wait; }
+.cable-rename-dialog { margin: auto; max-width: calc(100vw - 2rem); }
+.cable-rename-dialog::backdrop { background: rgb(2 6 23 / .72); }
+.cable-rename-dialog p { margin: 0; font-size: .84rem; line-height: 1.5; overflow-wrap: anywhere; }
+.cable-rename-dialog p:not([role="alert"]) { color: #cbd5e1; }

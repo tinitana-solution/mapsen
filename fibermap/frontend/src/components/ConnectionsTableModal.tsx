@@ -6,6 +6,7 @@ import { fiberColorHex, textOnColor } from '../lib/fiberColors';
 import DismissibleAlert from './DismissibleAlert';
 import FiberTable, { type FiberTableBuffer } from './FiberTable';
 import ConnectDeviceModal from './ConnectDeviceModal';
+import CableRenameButton from './CableRenameButton';
 import FiberContinuityBoard from './FiberContinuityBoard';
 import FiberFusionModal from './FiberFusionModal';
 import './OdfTableModal.css';
@@ -55,6 +56,8 @@ interface ConnectionsTable {
 interface ConnectionsTableModalProps {
   elementKind: DeviceKind;
   elementId: string;
+  canRename: boolean;
+  onCablesChanged: () => Promise<void>;
   onClose: () => void;
   onTrace: (fiberId?: string) => void;
   integrationMode?: 'auto' | 'manual';
@@ -226,7 +229,7 @@ function DeviceTable({ name, terminals, picking, busy, onPickTerminal, onRemoveL
 // Hoja de conexiones de un ODF, una manga o una caja NAP, en dos partes como la hoja de empalme de
 // Excel: a la izquierda cada fibra (hilo, buffer, servicio y en qué puerto entra) y a la derecha el
 // dispositivo (sus puertos y qué hilo entra en cada uno). Clic en un hilo y luego en un puerto los conecta.
-export default function ConnectionsTableModal({ elementKind, elementId, onClose, onTrace, integrationMode }: ConnectionsTableModalProps) {
+export default function ConnectionsTableModal({ elementKind, elementId, canRename, onCablesChanged, onClose, onTrace, integrationMode }: ConnectionsTableModalProps) {
   const titleId = useId();
   const [table, setTable] = useState<ConnectionsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -265,6 +268,15 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
     setLoading(true);
     load().finally(() => setLoading(false));
   }, [load]);
+
+  const cableRenamed = async (cableId: string, code: string) => {
+    const cable = table?.cables.find(item => item.cableId === cableId);
+    setPicked(current => current && cable?.buffers.some(buffer => buffer.fibers.some(fiber => fiber.id === current.fiberId))
+      ? { ...current, cableCode: code } : current);
+    setError(null);
+    setNotice(`Nombre de la fibra actualizado a «${code}».`);
+    await Promise.all([load(), onCablesChanged()]);
+  };
 
   const integrateInOrder = async () => {
     if (!inputCableId || !outputCableId || inputCableId === outputCableId) { setError('Selecciona dos cables diferentes.'); return; }
@@ -456,6 +468,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
   };
 
   const title = TITLE_BY_KIND[elementKind];
+  const deviceName = table?.device.name?.trim() || table?.device.code || 'Cargando...';
   const capacityLabel = CAPACITY_LABEL_BY_KIND[elementKind];
   const emptyHint =
     elementKind === 'ODF'
@@ -481,7 +494,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
         <header className="odf-table-header">
           <div>
             <p>{title}</p>
-            <h2 id={titleId}>{table?.device.name ?? 'Cargando...'}</h2>
+            <h2 id={titleId}>{deviceName}</h2>
             {table?.device.capacity != null && <span>{table.portsInUse} de {table.device.capacity} {capacityLabel} con hilo asignado</span>}
             {table && table.device.capacity == null && <span>{table.portsInUse} {capacityLabel} con hilo asignado</span>}
           </div>
@@ -543,6 +556,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
               onRemoveSplice={removeDirectSplice}
               onOpenFusion={elementKind === 'MANGA' ? () => setFusionModalOpen(true) : undefined}
               onSaveDescription={saveFiberDescription}
+              onRenameCable={canRename ? cableRenamed : undefined}
               onCreateSplitter={elementKind === 'MANGA' ? createSplitter : undefined}
               onRemoveSplitter={removeSplitter}
               onConnect={(fiber, cableCode, terminal) => connectFiber({ fiberId: fiber.id, number: fiber.number, cableCode }, terminal)}
@@ -571,6 +585,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
                     <article className="odf-table-cable" key={cable.cableId}>
                       <h3>
                         {cableHeading(cable, index)}
+                        {canRename && <CableRenameButton cableId={cable.cableId} code={cable.code} disabled={busy} onRename={cableRenamed} />}
                         <small>{fiberCountLabel(cable.fiberCount)} · hilos {cable.fiberFrom} a {cable.fiberTo}{cable.name ? ` · ${cable.name}` : ''}</small>
                       </h3>
                       {buffers.length === 0 ? (
@@ -581,7 +596,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
                         </p>
                       ) : (
                         <FiberTable
-                          caption={`Hilos de la fibra ${cable.code} en ${table.device.name}`}
+                          caption={`Hilos de la fibra ${cable.code} en ${deviceName}`}
                           buffers={buffers}
                           showLinks
                           busy={busy}
@@ -599,7 +614,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
               </div>
 
               <div className="connections-sheet-side connections-sheet-device">
-                <h3 className="connections-sheet-title">{KIND_LABEL[elementKind]} {table.device.name}</h3>
+                <h3 className="connections-sheet-title">{KIND_LABEL[elementKind]} {deviceName}</h3>
                 {terminals.length === 0 ? (
                   <p className="odf-table-empty">
                     {elementKind === 'ODF'
@@ -608,7 +623,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
                   </p>
                 ) : (
                   <DeviceTable
-                    name={table.device.name ?? ''}
+                    name={deviceName}
                     terminals={terminals}
                     picking={picked !== null}
                     busy={busy}
@@ -629,7 +644,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, onClose,
         <ConnectDeviceModal
           deviceKind={elementKind}
           deviceId={elementId}
-          deviceName={table.device.name ?? table.device.code}
+          deviceName={deviceName}
           terminal={connecting}
           cables={table.cables.map((cable) => ({ ...cable, devices: cable.devices ?? [] }))}
           onClose={() => setConnecting(null)}
