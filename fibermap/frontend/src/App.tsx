@@ -18,6 +18,7 @@ import ClientsPage from './components/ClientsPage';
 import OperationsPage from './components/OperationsPage';
 import PoleImportPage from './components/PoleImportPage';
 import CableInspectorModal from './components/CableInspectorModal';
+import CablePropertiesPanel from './components/CablePropertiesPanel';
 import ConnectionsTableModal from './components/ConnectionsTableModal';
 import SettingsPage, { type AppPreferences } from './components/SettingsPage';
 import BoxEditorPage from './components/BoxEditorPage';
@@ -85,9 +86,9 @@ interface RoutePoint {
   ref?: { type: ElementKind; id: string };
 }
 
-interface CableSelection {
-  id: string;
-}
+type CableSelection =
+  | { id: string; view: 'properties'; preview?: string }
+  | { id: string; view: 'inspector' };
 
 // Fibra existente cuyo trazado se está modificando en el mapa.
 interface PathEdit {
@@ -176,7 +177,7 @@ function App() {
   // Aviso al hacer un clic que las reglas de los postes no permiten.
   const [mapHint, setMapHint] = useState<string | null>(null);
   const [fiberCount, setFiberCount] = useState(12);
-  // El color de la fibra siempre es el estándar de su cantidad de hilos.
+  // Los trazados nuevos empiezan con el color estándar de su capacidad.
   const fiberColor = defaultFiberColor(fiberCount);
   const pathHistory = useHistory<PathEdit | null>(null);
   const { value: pathEdit, set: setPathEdit } = pathHistory;
@@ -403,13 +404,15 @@ function App() {
         setMapClickCoord(null);
       } else if (selectedElement) {
         setSelectedElement(null);
+      } else if (selectedCable?.view === 'properties') {
+        setSelectedCable(null);
       } else if (sidebarOpen) {
         setSidebarOpen(false);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [activeTool, mapClickCoord, selectedElement, sidebarOpen, pathEdit, cutBusy]);
+  }, [activeTool, mapClickCoord, selectedElement, selectedCable, sidebarOpen, pathEdit, cutBusy]);
 
   useEffect(() => {
     if (!user) return;
@@ -443,6 +446,8 @@ function App() {
   }
 
   const canEditCable = user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR');
+  const propertiesCable = selectedCable?.view === 'properties' ? cables.find(c => c.id === selectedCable.id) : undefined;
+  const previewColor = canEditCable && selectedCable?.view === 'properties' ? selectedCable.preview : undefined;
 
   const addCablePoint = (point: RoutePoint) => {
     if (savingRoute) return;
@@ -601,7 +606,7 @@ function App() {
       pathHistory.reset(null);
       await fetchCables();
       // Se muestra el inspector para revisar a qué dispositivos quedó conectada tras el cambio.
-      setSelectedCable({ id: cableId });
+      setSelectedCable({ id: cableId, view: 'inspector' });
     } catch (error) {
       setPathError(error instanceof Error ? error.message : 'No se pudo guardar el nuevo trazado');
     } finally {
@@ -697,7 +702,7 @@ function App() {
     }
     if (cableId && !placingKind) {
       setSelectedElement(null);
-      setSelectedCable({ id: cableId });
+      if (cableId !== propertiesCable?.id) setSelectedCable({ id: cableId, view: 'properties' });
       return;
     }
 
@@ -720,6 +725,7 @@ function App() {
       setMapClickCoord({ lng, lat, x: screen.x, y: screen.y, cableId: activeTool === 'add-manga-empalme' || activeTool === 'fiber-operation-sangrado' ? cableId : undefined });
     } else if (activeTool === 'select') {
       setMapClickCoord(null);
+      setSelectedCable(null);
     }
   };
 
@@ -794,7 +800,7 @@ function App() {
       setActiveTool('select');
       await fetchCables();
       // El backend conecta la fibra a cada dispositivo que atraviesa; se muestra el resultado.
-      setSelectedCable({ id: created.id });
+      setSelectedCable({ id: created.id, view: 'inspector' });
     } catch (error) {
       alert(error instanceof Error ? error.message : 'No se pudo guardar la fibra');
     } finally {
@@ -1044,6 +1050,7 @@ function App() {
                       return;
                     }
                     if (pathEdit) return;
+                    setSelectedCable(null);
                     setSelectedElement(el);
                     setActiveTool('select');
                   }}
@@ -1135,8 +1142,8 @@ function App() {
                       id={`cable-layer-${cable.id}`}
                       type="line"
                       paint={{
-                        'line-color': cableColor(cable),
-                        'line-width': fiberWidth(cable.fiberCount),
+                        'line-color': cable.id === propertiesCable?.id && previewColor ? previewColor : cableColor(cable),
+                        'line-width': fiberWidth(cable.fiberCount) + (cable.id === propertiesCable?.id ? 2 : 0),
                         'line-offset': ['get', 'offset'],
                         'line-opacity': pathEdit?.cableId === cable.id ? 0.25 : 1,
                       }}
@@ -1469,6 +1476,7 @@ function App() {
                     <div className="legend-item">
                       <span className="pole-marker pole-marker-legend" aria-hidden="true"></span> Poste importado (se ve al acercar el zoom)
                     </div>
+                    <div className="legend-item"><strong>Colores predeterminados</strong></div>
                     {CABLE_FIBER_COUNTS.map((count) => (
                       <div className="legend-item" key={`fiber-${count}`}>
                         <span style={{ backgroundColor: defaultFiberColor(count), width: 18, height: 3, display: 'inline-block' }}></span> Fibra de {fiberCountLabel(count)} ({FIBER_COLOR_BY_COUNT[count].name.toLowerCase()})
@@ -1479,7 +1487,25 @@ function App() {
               </div>
             </div>
 
-            {selectedCable && (
+            {propertiesCable && (
+              <CablePropertiesPanel
+                key={propertiesCable.id}
+                cable={propertiesCable}
+                canEdit={canEditCable}
+                preview={previewColor}
+                onPreview={preview => setSelectedCable({ id: propertiesCable.id, view: 'properties', preview })}
+                onSaved={(color, inspect) => {
+                  setCables(items => items.map(item => item.id === propertiesCable.id ? { ...item, color } : item));
+                  // Una respuesta tardía no debe reabrir el panel ni cambiar otra selección.
+                  setSelectedCable(current => current === selectedCable
+                    ? { id: propertiesCable.id, view: inspect ? 'inspector' : 'properties' }
+                    : current);
+                }}
+                onInspect={() => setSelectedCable({ id: propertiesCable.id, view: 'inspector' })}
+                onClose={() => setSelectedCable(null)}
+              />
+            )}
+            {selectedCable?.view === 'inspector' && (
               <CableInspectorModal cableId={selectedCable.id} canEdit={canEditCable} onClose={() => setSelectedCable(null)} onEditPath={startPathEdit} onChanged={fetchCables} confirmDelete={preferences.confirmDestructiveActions} />
             )}
         </div>
@@ -1493,10 +1519,11 @@ function App() {
             onViewFiber={(fiber) => {
               setActiveTool('select');
               setSelectedElement(null);
-              setSelectedCable({ id: fiber.id });
+              setSelectedCable({ id: fiber.id, view: 'inspector' });
               if (fiber.path[0]) flyToLocation(fiber.path[0].lng, fiber.path[0].lat);
             }}
             onViewElement={(element) => {
+              setSelectedCable(null);
               setSelectedElement(element);
               setActiveTool('select');
               flyToLocation(element.lng, element.lat);

@@ -1,0 +1,60 @@
+.cable-properties {
+  position: absolute;
+  z-index: 10;
+  top: 5rem;
+  right: 4rem;
+  width: min(310px, calc(100% - 5rem));
+  max-height: calc(100% - 6rem);
+  overflow-y: auto;
+  display: grid;
+  gap: .8rem;
+  padding: 1rem;
+  color: var(--text-main);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  box-shadow: 0 10px 25px rgb(0 0 0 / .35);
+  font-size: .85rem;
+}
+.cable-properties header,
+.cable-properties-summary,
+.cable-color-info,
+.cable-color-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.cable-properties header { align-items: flex-start; overflow-wrap: anywhere; }
+.cable-properties header p { color: #93c5fd; font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.cable-properties h2 { margin-top: .2rem; font-size: 1.1rem; }
+.cable-properties header span { color: #cbd5e1; }
+.cable-properties button:not(.btn-primary) { background: transparent; border: none; color: inherit; }
+.cable-properties button:disabled { opacity: .55; }
+.cable-properties-summary { flex-wrap: wrap; padding: .65rem; background: var(--bg-dark); border-radius: .4rem; font-size: .78rem; }
+.cable-color-info span { display: inline-flex; gap: .4rem; align-items: center; font-family: monospace; }
+.cable-color-info i { width: 1.25rem; height: .35rem; border-radius: 2px; }
+.cable-properties fieldset { min-width: 0; border: 0; }
+.cable-palette { display: grid; grid-template-columns: repeat(5, 1fr); gap: .5rem; padding: .15rem; }
+.cable-palette button { display: grid; place-items: center; min-height: 2rem; border-radius: .4rem; box-shadow: inset 0 0 0 1px #ffffff40; }
+.cable-palette button:hover, .cable-palette button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg-panel), 0 0 0 4px #f8fafc; }
+.cable-palette svg { background: white; color: var(--bg-dark); border-radius: 50%; padding: 2px; }
+.cable-color-actions { flex-wrap: wrap; }
+.cable-color-actions label, .cable-color-actions button, .cable-properties .cable-inspect {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 2.4rem;
+  font-size: .8rem;
+  cursor: pointer;
+}
+.cable-color-actions input { width: 1.75rem; height: 1.75rem; background: transparent; border: none; cursor: pointer; }
+.cable-properties fieldset .cable-color-actions { margin-top: .5rem; color: #bfdbfe; }
+.cable-properties .btn-primary { padding: .65rem .9rem; background: #2563eb; }
+.cable-properties button:not(:disabled):hover { filter: brightness(1.15); }
+.cable-properties [role="status"] { color: #bfdbfe; font-size: .8rem; }
+.cable-properties [role="alert"] { color: #fecaca; overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .cable-properties { top: auto; bottom: .75rem; right: .75rem; width: min(310px, calc(100% - 1.5rem)); max-height: calc(100% - 8.5rem); }
+}
