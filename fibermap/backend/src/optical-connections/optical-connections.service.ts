@@ -243,8 +243,39 @@ export class OpticalConnectionsService {
   }
 
   async create(dto: CreateOpticalConnectionDto) {
-    const box = await this.prisma.box.findUnique({ where: { id: dto.boxId }, select: { id: true, type: true, deletedAt: true } });
+    const box = await this.prisma.box.findUnique({
+      where: { id: dto.boxId },
+      select: { id: true, type: true, mangaType: true, deletedAt: true },
+    });
     if (!box || box.deletedAt) throw new NotFoundException('Caja no encontrada');
+
+    // Las mangas de categoría normal (distribución normal, paso y empalme) no exponen puertos
+    // físicos ni splitters: solo admiten empalmes directos hilo → hilo.
+    const normalCategory =
+      box.type === 'MANGA' && ['DISTRIBUCION_NORMAL', 'PASO', 'EMPALME'].includes(box.mangaType ?? '');
+    if (normalCategory && (dto.sourceType === 'BOX_PORT' || dto.targetType === 'BOX_PORT')) {
+      throw new BadRequestException('Esta manga no tiene puertos ni splitters: usa un empalme directo entre hilos.');
+    }
+
+    // Un extremo "hilo" aporta su propio id de fibra aunque el dto no traiga sourceFiberId/targetFiberId.
+    const sourceFiberId = dto.sourceFiberId ?? (dto.sourceType === FIBER_ENTITY ? dto.sourceId : null);
+    const targetFiberId = dto.targetFiberId ?? (dto.targetType === FIBER_ENTITY ? dto.targetId : null);
+
+    // Un empalme debe unir dos fibras distintas (no el mismo hilo consigo mismo).
+    if (dto.sourceType === FIBER_ENTITY && dto.targetType === FIBER_ENTITY) {
+      const [sourceFiber, targetFiber] = await Promise.all([
+        this.prisma.fiber.findUnique({ where: { id: sourceFiberId! } }),
+        this.prisma.fiber.findUnique({ where: { id: targetFiberId! } }),
+      ]);
+      if (!sourceFiber || !targetFiber) throw new BadRequestException('El hilo de origen o destino no existe');
+      if (
+        sourceFiber.id === targetFiber.id ||
+        (sourceFiber.cableId === targetFiber.cableId && sourceFiber.number === targetFiber.number)
+      ) {
+        throw new BadRequestException('El empalme debe unir dos fibras distintas.');
+      }
+    }
+
     if (dto.sourceFiberId) await this.assertFiberAtBox(dto.sourceFiberId, box, 'origen');
     if (dto.targetFiberId) await this.assertFiberAtBox(dto.targetFiberId, box, 'destino');
 
@@ -259,8 +290,8 @@ export class OpticalConnectionsService {
       data: {
         sourceTerminationId: source.id,
         targetTerminationId: target.id,
-        sourceFiberId: dto.sourceFiberId ?? null,
-        targetFiberId: dto.targetFiberId ?? null,
+        sourceFiberId,
+        targetFiberId,
         connectionType: dto.connectionType ?? 'SPLICE',
         lossDb: dto.lossDb,
         notes: dto.notes,

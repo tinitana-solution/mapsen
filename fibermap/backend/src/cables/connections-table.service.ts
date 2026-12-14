@@ -341,6 +341,44 @@ export class ConnectionsTableService {
       }),
     ]);
 
+    // Una manga de categoría normal (distribución normal, paso o empalme) sin splitters ni puertos
+    // físicos representa sus empalmes directos hilo → hilo como terminales SPLICE, con los dos
+    // extremos y sus enlaces cruzados, sin inventar puertos de empalme vacíos.
+    const normalCategory =
+      box?.type === 'MANGA' && ['DISTRIBUCION_NORMAL', 'PASO', 'EMPALME'].includes(box.mangaType ?? '');
+    const directSplices = connections.filter(
+      (connection) =>
+        connection.sourceTermination.entityType === 'FIBER' &&
+        connection.targetTermination.entityType === 'FIBER',
+    );
+    if (normalCategory && splitters.length === 0 && ports.length === 0 && directSplices.length > 0) {
+      const spliceTerminals: DeviceTerminal[] = [];
+      const spliceLinks = new Map<string, string[]>();
+      const spliceMappings: FiberContinuityMapping[] = [];
+      for (const connection of directSplices) {
+        const sourceFiber = connection.sourceFiber;
+        const targetFiber = connection.targetFiber;
+        if (!sourceFiber || !targetFiber) continue;
+        spliceTerminals.push({
+          key: `SPLICE:${connection.id}`,
+          group: 'Empalmes directos',
+          label: `Empalme ${connection.id}`,
+          status: 'USED',
+          fibers: [
+            { fiberId: sourceFiber.id, cableId: sourceFiber.cable.cableId, cableCode: sourceFiber.cable.cable.code, number: sourceFiber.number, color: sourceFiber.color, linkId: connection.id },
+            { fiberId: targetFiber.id, cableId: targetFiber.cable.cableId, cableCode: targetFiber.cable.cable.code, number: targetFiber.number, color: targetFiber.color, linkId: connection.id },
+          ],
+          peers: [],
+          connectionIds: [connection.id],
+          remote: [],
+        });
+        spliceLinks.set(sourceFiber.id, [`${targetFiber.cable.cable.code} · hilo ${targetFiber.number}`]);
+        spliceLinks.set(targetFiber.id, [`${sourceFiber.cable.cable.code} · hilo ${sourceFiber.number}`]);
+        spliceMappings.push({ id: connection.id, inputFiberId: sourceFiber.id, outputFiberId: targetFiber.id });
+      }
+      return { terminals: spliceTerminals, linksByFiber: spliceLinks, fiberMappings: spliceMappings };
+    }
+
     const terminals: DeviceTerminal[] = [];
     const byKey = new Map<string, DeviceTerminal>();
     const add = (terminal: DeviceTerminal) => { terminals.push(terminal); byKey.set(terminal.key, terminal); };
