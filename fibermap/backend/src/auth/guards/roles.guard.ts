@@ -32,7 +32,7 @@ export class RolesGuard implements CanActivate {
       const required = compound ? ['network.create', 'network.update', 'network.delete'] : [`${category}.${action}`];
       for (const scope of required) {
         const grant = await this.prisma.editRequest.findFirst({
-          where: { requesterId: user.id, status: 'APPROVED', expiresAt: { gt: new Date() }, scopes: { has: scope } },
+          where: { requesterId: user.id, status: 'APPROVED', revokedAt: null, expiresAt: { gt: new Date() }, scopes: { has: scope } },
           select: { id: true },
         });
         if (!grant) throw new ForbiddenException('Necesitas una autorización de edición vigente del administrador.');

@@ -18,6 +18,8 @@ interface EditRequest {
   response: string | null;
   scopes: string[];
   expiresAt: string | null;
+  revokedAt: string | null;
+  revokedBy: { name: string } | null;
 }
 interface Inbox {
   canReview: boolean;
@@ -43,6 +45,12 @@ export default function EditRequestsPage() {
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [grantScopes, setGrantScopes] = useState<string[]>([]);
   const [duration, setDuration] = useState(60);
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setBusy(true);
@@ -106,6 +114,17 @@ export default function EditRequestsPage() {
     }
   }
 
+  async function revoke(item: EditRequest) {
+    if (busy || !window.confirm(`¿Revocar este permiso de ${item.requester.name}? Otros permisos vigentes que tenga seguirán activos.`)) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const updated = await apiJson<EditRequest>(`/edit-requests/${item.id}/revoke`, { method: 'POST' }, 'No se pudo revocar el permiso.');
+      setInbox(current => current && { ...current, requests: current.requests.map(request => request.id === item.id ? updated : request) });
+      setNotice('Permiso revocado. Las próximas modificaciones se comprobarán de inmediato.');
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
   const pending = inbox?.requests.filter(item => item.status === 'PENDING') ?? [];
   const resolved = inbox?.requests.filter(item => item.status !== 'PENDING') ?? [];
   const items = inbox?.canReview ? (history ? resolved : pending) : inbox?.requests;
@@ -156,14 +175,17 @@ export default function EditRequestsPage() {
               {inbox.canReview && <><h3>{item.requester.name}</h3><p>{item.requester.email}</p></>}
               <small>Enviada el {date(item.createdAt)}</small>
             </div>
-            <span className={`request-status ${item.status}`}>{labels[item.status]}</span>
+            <span className={`request-status ${item.revokedAt ? 'REJECTED' : item.status}`}>{item.revokedAt ? 'Revocada' : item.status === 'APPROVED' && item.expiresAt && new Date(item.expiresAt).getTime() <= now ? 'Vencida' : labels[item.status]}</span>
           </header>
           <p className="request-reason">{item.reason}</p>
           {item.status === 'APPROVED' && item.expiresAt && <p>Permiso hasta {date(item.expiresAt)}. Acciones: {item.scopes.map(scope => ({ 'network.create': 'crear red', 'network.update': 'modificar red', 'network.delete': 'eliminar red', 'customers.create': 'crear clientes', 'customers.update': 'modificar clientes', 'customers.delete': 'eliminar clientes' }[scope] ?? scope)).join(', ')}.</p>}
           {item.reviewedAt && <footer>
             <small>{labels[item.status]} por {item.reviewer?.name || 'Administración'} el {date(item.reviewedAt)}</small>
             {item.response && <p className="request-reason">{item.response}</p>}
+            {item.revokedAt && <p><small>Revocada por {item.revokedBy?.name || 'Administración'} el {date(item.revokedAt)}</small></p>}
           </footer>}
+          {inbox.canReview && history && item.status === 'APPROVED' && !item.revokedAt && item.expiresAt && new Date(item.expiresAt).getTime() > now && item.scopes.length > 0 &&
+            <div><button type="button" className="btn-secondary request-reject" disabled={busy} onClick={() => void revoke(item)}>Revocar permiso</button></div>}
           {inbox.canReview && item.status === 'PENDING' && item.requesterId !== user?.id && <>
             <button type="button" className="btn-primary" onClick={() => { setReviewing(item.id); setGrantScopes([]); setDuration(60); }}>Revisar petición</button>
             {reviewing === item.id && <div className="permission-overlay"><section className="permission-dialog" role="dialog" aria-modal="true" aria-labelledby="review-title">

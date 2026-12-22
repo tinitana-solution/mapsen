@@ -6,6 +6,7 @@ import type { ReviewEditRequestDto } from './edit-requests.controller.js';
 const participants = {
   requester: { select: { name: true, email: true } },
   reviewer: { select: { name: true } },
+  revokedBy: { select: { name: true } },
 } as const;
 
 async function access(db: Prisma.TransactionClient, userId: string) {
@@ -31,7 +32,7 @@ export class EditRequestsService {
       include: participants,
       orderBy: { createdAt: 'desc' },
     });
-    const scopes = permissions.canReview ? [] : [...new Set(requests.filter(r => r.status === 'APPROVED' && r.expiresAt && r.expiresAt > new Date()).flatMap(r => r.scopes))];
+    const scopes = permissions.canReview ? [] : [...new Set(requests.filter(r => r.status === 'APPROVED' && !r.revokedAt && r.expiresAt && r.expiresAt > new Date()).flatMap(r => r.scopes))];
     return { ...permissions, canEdit: permissions.canReview || scopes.length > 0, scopes, requests };
   }
 
@@ -80,6 +81,24 @@ export class EditRequestsService {
           scopes: dto.status === 'APPROVED' ? dto.scopes : [], expiresAt: dto.status === 'APPROVED' ? new Date(Date.now() + dto.durationMinutes! * 60000) : null },
         include: participants,
       });
+    });
+  }
+
+  revoke(reviewerId: string, id: string) {
+    return this.transact(async tx => {
+      if (!(await access(tx, reviewerId)).canReview) throw new ForbiddenException('Solo un administrador puede revocar permisos.');
+      const request = await tx.editRequest.findUnique({ where: { id } });
+      if (!request) throw new NotFoundException('Petición no encontrada.');
+      const now = new Date();
+      if (request.status !== 'APPROVED' || request.revokedAt || !request.expiresAt || request.expiresAt <= now || !request.scopes.length) {
+        throw new ConflictException('El permiso ya no está vigente.');
+      }
+      const changed = await tx.editRequest.updateMany({
+        where: { id, status: 'APPROVED', revokedAt: null, expiresAt: { gt: now } },
+        data: { revokedAt: now, revokedById: reviewerId },
+      });
+      if (changed.count !== 1) throw new ConflictException('El permiso ya no está vigente.');
+      return tx.editRequest.findUniqueOrThrow({ where: { id }, include: participants });
     });
   }
 }
