@@ -15,9 +15,9 @@ function accessTo<T extends Type>(controller: T, name: keyof InstanceType<T>) {
   const handler = controller.prototype[name];
   const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler)];
   return (role?: string) => {
-    const user = role ? { roles: [role] } : undefined;
+    const user = role ? { id: 'u', roles: [role] } : undefined;
     const context = new ExecutionContextHost([{ method, user }], controller, handler);
-    return new RolesGuard(new Reflector()).canActivate(context);
+    return new RolesGuard(new Reflector(), { editRequest: { findFirst: async () => null } } as never).canActivate(context);
   };
 }
 
@@ -27,42 +27,42 @@ describe('RolesGuard y acceso a la edición', () => {
     ['PUT', accessTo(FibersController, 'setTerminations')],
     ['PATCH', accessTo(BoxesController, 'update')],
     ['DELETE', accessTo(BoxesController, 'remove')],
-  ] as const)('exige permisos de edición para %s sin política explícita', (_, allowed) => {
-    expect(() => allowed('VIEWER')).toThrow(ForbiddenException);
-    expect(allowed('OPERATOR')).toBe(true);
-    expect(allowed('ADMIN')).toBe(true);
+  ] as const)('exige permisos de edición para %s sin política explícita', async (_, allowed) => {
+    await expect(allowed('VIEWER')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(allowed('OPERATOR')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(allowed('ADMIN')).resolves.toBe(true);
   });
 
-  it('conserva la lectura de la red y respeta las consultas reservadas a administradores', () => {
+  it('conserva la lectura de la red y respeta las consultas reservadas a administradores', async () => {
     const listBoxes = accessTo(BoxesController, 'findAll');
     const listUsers = accessTo(UsersController, 'findAll');
-    expect(listBoxes('VIEWER')).toBe(true);
-    expect(() => listUsers('OPERATOR')).toThrow(ForbiddenException);
-    expect(listUsers('ADMIN')).toBe(true);
+    await expect(listBoxes('VIEWER')).resolves.toBe(true);
+    await expect(listUsers('OPERATOR')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(listUsers('ADMIN')).resolves.toBe(true);
   });
 
-  it('permite pedir acceso al visualizador y reserva la revisión para administradores', () => {
+  it('permite pedir acceso y reserva la revisión para administradores', async () => {
     const list = accessTo(EditRequestsController, 'list');
     const create = accessTo(EditRequestsController, 'create');
     const review = accessTo(EditRequestsController, 'review');
-    expect(list('VIEWER')).toBe(true);
-    expect(create('VIEWER')).toBe(true);
-    expect(() => create('OPERATOR')).toThrow(ForbiddenException);
-    expect(() => review('VIEWER')).toThrow(ForbiddenException);
-    expect(() => review('OPERATOR')).toThrow(ForbiddenException);
-    expect(review('ADMIN')).toBe(true);
+    await expect(list('VIEWER')).resolves.toBe(true);
+    await expect(create('VIEWER')).resolves.toBe(true);
+    await expect(create('OPERATOR')).resolves.toBe(true);
+    await expect(review('VIEWER')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(review('OPERATOR')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(review('ADMIN')).resolves.toBe(true);
   });
 
-  it('mantiene el registro, ingreso y renovación de sesión públicos y las preferencias personales editables', () => {
+  it('mantiene el registro, ingreso y renovación de sesión públicos y las preferencias personales editables', async () => {
     for (const route of ['register', 'login', 'refresh'] as const) {
       const publicAction = accessTo(AuthController, route);
-      expect(publicAction()).toBe(true);
+      await expect(publicAction()).resolves.toBe(true);
     }
     const updatePreferences = accessTo(AuthController, 'updatePreferences');
     for (const role of ['VIEWER', 'OPERATOR', 'ADMIN']) {
-      expect(updatePreferences(role)).toBe(true);
+      await expect(updatePreferences(role)).resolves.toBe(true);
     }
-    expect(() => updatePreferences()).toThrow(ForbiddenException);
+    await expect(updatePreferences()).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
 

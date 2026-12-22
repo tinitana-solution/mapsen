@@ -27,12 +27,12 @@ function setup() {
 describe('Historial y solicitudes de edición', () => {
   it.each([
     { role: 'VIEWER', canReview: false, canEdit: false, canRequest: true },
-    { role: 'OPERATOR', canReview: false, canEdit: true, canRequest: false },
+    { role: 'OPERATOR', canReview: false, canEdit: false, canRequest: true },
     { role: 'ADMIN', canReview: true, canEdit: true, canRequest: false },
   ])('devuelve los permisos de $role y filtra el historial salvo para el administrador', async ({ role, ...permissions }) => {
     const { service, user, editRequest } = setup();
     user.findUnique.mockResolvedValue(account(role));
-    await expect(service.list('lector')).resolves.toEqual({ ...permissions, requests: [pending] });
+    await expect(service.list('lector')).resolves.toEqual({ ...permissions, scopes: [], requests: [pending] });
     expect(editRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: permissions.canReview ? {} : { requesterId: 'lector' },
       orderBy: { createdAt: 'desc' },
@@ -56,7 +56,6 @@ describe('Historial y solicitudes de edición', () => {
     { caso: 'cuenta inactiva', usuario: { ...account('VIEWER'), status: 'INACTIVE' } },
     { caso: 'cuenta inexistente', usuario: null },
     { caso: 'sin rol', usuario: account() },
-    { caso: 'operador', usuario: account('OPERATOR') },
     { caso: 'visualizador con edición', usuario: account('VIEWER', 'ADMIN') },
   ])('rechaza la petición de una persona sin derecho a solicitarla ($caso)', async ({ usuario }) => {
     const { service, user, editRequest } = setup();
@@ -82,17 +81,14 @@ describe('Historial y solicitudes de edición', () => {
 });
 
 describe('Resolución de las peticiones de edición', () => {
-  it('al aprobar, cambia solo el rol de lectura del solicitante y registra quién resolvió la petición', async () => {
+  it('al aprobar, registra permiso y vencimiento sin cambiar el rol', async () => {
     const { service, user, editRequest } = setup();
     user.findUnique.mockResolvedValueOnce(account('ADMIN'));
-    await service.review('admin', pending.id, { status: 'APPROVED', response: 'Autorizado' });
-    expect(user.update).toHaveBeenCalledWith({
-      where: { id: 'lector' },
-      data: { roles: { disconnect: { name: 'VIEWER' }, connect: { name: 'OPERATOR' } } },
-    });
+    await service.review('admin', pending.id, { status: 'APPROVED', response: 'Autorizado', scopes: ['network.update'], durationMinutes: 60 });
+    expect(user.update).not.toHaveBeenCalled();
     expect(editRequest.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: pending.id, status: 'PENDING' },
-      data: { reviewerId: 'admin', status: 'APPROVED', reviewedAt: expect.any(Date), response: 'Autorizado' },
+      data: { reviewerId: 'admin', status: 'APPROVED', reviewedAt: expect.any(Date), response: 'Autorizado', scopes: ['network.update'], expiresAt: expect.any(Date) },
     }));
   });
 
@@ -103,7 +99,7 @@ describe('Resolución de las peticiones de edición', () => {
     expect(user.update).not.toHaveBeenCalled();
     expect(editRequest.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: pending.id, status: 'PENDING' },
-      data: { reviewerId: 'admin', status: 'REJECTED', reviewedAt: expect.any(Date), response: null },
+      data: { reviewerId: 'admin', status: 'REJECTED', reviewedAt: expect.any(Date), response: null, scopes: [], expiresAt: null },
     }));
   });
 
@@ -112,7 +108,7 @@ describe('Resolución de las peticiones de edición', () => {
     { caso: 'petición propia', request: { ...pending, requesterId: 'admin' }, error: ForbiddenException },
     { caso: 'petición inexistente', request: null, error: NotFoundException },
     { caso: 'petición resuelta', request: { ...pending, status: 'REJECTED' }, error: ConflictException },
-    { caso: 'solicitante con edición', requester: 'OPERATOR', request: pending, error: ConflictException },
+    { caso: 'solicitante administrador', requester: 'ADMIN', request: pending, error: ConflictException },
   ])('no altera la solicitud ni los roles en caso de $caso', async ({ reviewer, request, requester, error }) => {
     const { service, user, editRequest } = setup();
     user.findUnique.mockResolvedValueOnce(account(reviewer ?? 'ADMIN')).mockResolvedValue(account(requester ?? 'VIEWER'));

@@ -24,7 +24,7 @@ interface ViabilityResult {
 }
 
 export default function ClientsPage() {
-  const { canEdit } = useAuth();
+  const { canEditCustomers: canEdit, requestPermission } = useAuth();
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -127,6 +127,7 @@ export default function ClientsPage() {
           <h2>Clientes y Viabilidad de Cobertura</h2>
           <p>Verifica si una dirección puede conectarse a la red FTTH existente.</p>
         </div>
+        {!canEdit && <button className="btn-primary" type="button" onClick={requestPermission}>Solicitar permiso para modificar clientes</button>}
         <button className="btn-secondary" onClick={fetchCustomers} aria-label="Actualizar lista de clientes" title="Actualizar lista">
           <RefreshCw size={14} aria-hidden="true" /> Actualizar
         </button>
@@ -196,13 +197,13 @@ export default function ClientsPage() {
                 <th>Estado</th>
                 <th>Distancia a caja</th>
                 <th>Lat / Lng</th>
-                {canEdit && <th>Acciones</th>}
+                <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
               {customers.length === 0 ? (
                 <tr>
-                  <td colSpan={canEdit ? 6 : 5} style={{ textAlign: 'center' }}>
+                  <td colSpan={6} style={{ textAlign: 'center' }}>
                     No hay clientes registrados
                   </td>
                 </tr>
@@ -218,10 +219,10 @@ export default function ClientsPage() {
                     <td>
                       {Number(c.latitude).toFixed(5)}, {Number(c.longitude).toFixed(5)}
                     </td>
-                    {canEdit && <td>
-                      <button className="btn-action view" onClick={() => setEditingCustomer(c)} aria-label={`Editar ${c.name}`}>Editar</button>
-                      <button className="btn-action delete" onClick={() => handleDeleteCustomer(c.id)} aria-label={`Eliminar ${c.name}`}>Eliminar</button>
-                    </td>}
+                    <td>
+                      <button className="btn-action view" onClick={() => canEdit ? setEditingCustomer(c) : requestPermission()} aria-label={`Editar ${c.name}`}>Editar</button>
+                      <button className="btn-action delete" onClick={() => canEdit ? handleDeleteCustomer(c.id) : requestPermission()} aria-label={`Eliminar ${c.name}`}>Eliminar</button>
+                    </td>
                   </tr>
                 ))
               )}

@@ -12,6 +12,9 @@ interface AuthUser {
 interface AuthContextValue {
   user: AuthUser | null;
   canEdit: boolean;
+  canEditNetwork: boolean;
+  canEditCustomers: boolean;
+  requestPermission: () => void;
   refreshPermissions: () => Promise<void>;
   loading: boolean;
   // true cuando hay una sesión guardada pero el servidor no responde (no se cierra la sesión).
@@ -28,6 +31,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [serverOffline, setServerOffline] = useState(false);
+  const [scopes, setScopes] = useState<string[]>([]);
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [requestMessage, setRequestMessage] = useState('');
+  const [sending, setSending] = useState(false);
+
+  const fetchScopes = useCallback(async () => {
+    try {
+      const response = await apiFetch('/edit-requests');
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setScopes(Array.isArray(data.scopes) ? data.scopes : []);
+    } catch { setScopes([]); }
+  }, []);
+  useEffect(() => {
+    if (!user) { setScopes([]); return; }
+    void fetchScopes();
+    const timer = window.setInterval(() => void fetchScopes(), 15000);
+    return () => window.clearInterval(timer);
+  }, [user?.id, fetchScopes]);
 
   const restoreSession = useCallback(async () => {
     const { accessToken } = auth.getTokens();
@@ -87,7 +110,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
-  const canEdit = user?.roles.some(role => role === 'ADMIN' || role === 'OPERATOR') ?? false;
+  const admin = user?.roles.includes('ADMIN') ?? false;
+  const canEditNetwork = admin || scopes.some(s => s.startsWith('network.'));
+  const canEditCustomers = admin || scopes.some(s => s.startsWith('customers.'));
+  const canEdit = canEditNetwork;
+  const requestPermission = () => { setRequestMessage(''); setRequestOpen(true); };
+  useEffect(() => {
+    const open = () => { setRequestMessage('La acción necesita autorización vigente.'); setRequestOpen(true); void fetchScopes(); };
+    window.addEventListener('fibermap:permission-required', open);
+    return () => window.removeEventListener('fibermap:permission-required', open);
+  }, [fetchScopes]);
   const refreshPermissions = useCallback(async () => {
     if (await auth.refreshAccessToken()) {
       const response = await apiFetch('/auth/me');
@@ -101,8 +133,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, canEdit, refreshPermissions, loading, serverOffline, retryConnection: restoreSession, login, register, logout }}>
+    <AuthContext.Provider value={{ user, canEdit, canEditNetwork, canEditCustomers, requestPermission, refreshPermissions, loading, serverOffline, retryConnection: restoreSession, login, register, logout }}>
       {children}
+      {requestOpen && <div className="permission-overlay" role="presentation"><section className="permission-dialog" role="dialog" aria-modal="true" aria-labelledby="permission-title">
+        <h2 id="permission-title">Solicitar permiso de modificación</h2>
+        <p>Describe qué necesitas modificar o reparar. Un administrador decidirá qué acciones permitir y por cuánto tiempo.</p>
+        <form onSubmit={async event => { event.preventDefault(); if (!reason.trim()) return; setSending(true); setRequestMessage('');
+          try { const response = await apiFetch('/edit-requests', { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) }); const data = await response.json(); if (!response.ok) throw new Error(errorMessage(data, 'No se pudo enviar la petición.')); setReason(''); setRequestMessage('Petición enviada al administrador.'); }
+          catch (error) { setRequestMessage(error instanceof Error ? error.message : 'No se pudo enviar la petición.'); } finally { setSending(false); } }}>
+          <label>Descripción<textarea required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} rows={5} /></label>
+          {requestMessage && <p role="status">{requestMessage}</p>}
+          <div><button type="button" onClick={() => setRequestOpen(false)}>Cerrar</button><button type="submit" disabled={sending || !reason.trim()}>{sending ? 'Enviando…' : 'Enviar petición'}</button></div>
+        </form>
+      </section></div>}
     </AuthContext.Provider>
   );
 }
