@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
@@ -56,7 +56,7 @@ export class UsersService {
         passwordHash,
         roles: dto.roleNames?.length
           ? { connect: dto.roleNames.map((name) => ({ name })) }
-          : undefined,
+          : { connect: { name: 'VIEWER' } },
       },
       select: PUBLIC_USER_SELECT,
     });
@@ -81,12 +81,14 @@ export class UsersService {
   }
 
   async update(id: string, dto: UpdateUserDto) {
-    await this.findOne(id);
+    const target = await this.findOne(id);
+    if (target.roles.some(role => role.name === 'ADMIN')) throw new ForbiddenException('Los administradores no se modifican desde esta sección.');
     return this.prisma.user.update({
       where: { id },
       data: {
         name: dto.name,
         email: dto.email,
+        status: dto.status,
         roles: dto.roleNames
           ? { set: dto.roleNames.map((name) => ({ name })) }
           : undefined,
@@ -96,7 +98,8 @@ export class UsersService {
   }
 
   async remove(id: string) {
-    await this.findOne(id);
+    const target = await this.findOne(id);
+    if (target.roles.some(role => role.name === 'ADMIN')) throw new ForbiddenException('Los administradores no se modifican desde esta sección.');
     return this.prisma.user.update({
       where: { id },
       data: { status: 'INACTIVE' },

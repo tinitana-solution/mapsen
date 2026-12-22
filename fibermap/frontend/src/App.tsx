@@ -1,6 +1,6 @@
 import BoxSlackModal, { type BoxSlack } from './components/BoxSlackModal';
 import { ClipboardCheck, Infinity as InfinityIcon } from 'lucide-react';
-import EditRequestsPage from './components/EditRequestsPage';
+import AdministrationPage from './components/AdministrationPage';
 import { useHistory } from './lib/useHistory';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import Map, { NavigationControl, ScaleControl, Marker, Source, Layer } from 'react-map-gl/maplibre';
@@ -946,12 +946,12 @@ function App() {
             <span>Clientes</span>
           </button>
           <button
-            className={`nav-item ${activeTab === 'edit-requests' ? 'active' : ''}`}
-            onClick={() => handleSelectTab('edit-requests')}
-            aria-current={activeTab === 'edit-requests' ? 'page' : undefined}
+            className={`nav-item ${activeTab === 'administration' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('administration')}
+            aria-current={activeTab === 'administration' ? 'page' : undefined}
           >
             <ClipboardCheck className="nav-icon" aria-hidden="true" />
-            <span>Peticiones</span>
+            <span>Administración</span>
           </button>
         </nav>
 
@@ -1518,7 +1518,7 @@ function App() {
             )}
         </div>
 
-        {activeTab === 'edit-requests' && <EditRequestsPage key={user.id} />}
+        {activeTab === 'administration' && <AdministrationPage key={user.id} />}
         {canEdit && activeTab === 'pole-import' && (
           <PoleImportPage onImportCompleted={fetchPoles} onOpenMap={() => handleSelectTab('map')} />
         )}

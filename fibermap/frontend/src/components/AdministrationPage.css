@@ -1,0 +1,10 @@
+.administration { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.administration-tabs { display: flex; gap: .5rem; padding: .8rem 2rem; border-bottom: 1px solid var(--border); background: var(--bg-panel); }
+.administration-tabs button { color: var(--text-muted); border: 0; border-radius: .5rem; background: transparent; padding: .7rem 1rem; cursor: pointer; font-weight: 600; }
+.administration-tabs button[aria-current="page"] { color: white; background: var(--primary); }
+.administration-body { flex: 1; min-height: 0; }
+.users-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+.users-form-grid input, .users-form-grid select { display: block; margin-top: .5rem; width: 100%; padding: .7rem; border: 1px solid #475569; border-radius: .5rem; background: var(--bg-dark); color: var(--text-main); }
+.users-list { display: grid; gap: .75rem; }
+.users-list button { margin-right: .5rem; }
+@media (max-width: 768px) { .administration-tabs { padding: 3.5rem 1rem .5rem; } .administration .view-panel { padding-top: 1rem; } }
