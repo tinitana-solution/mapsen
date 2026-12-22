@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { apiFetch, auth, errorMessage, isConnectionError, publicFetch } from '../lib/api';
+import PermissionRequestDialog from '../components/PermissionRequestDialog';
 
 interface AuthUser {
   id: string;
@@ -33,9 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [serverOffline, setServerOffline] = useState(false);
   const [scopes, setScopes] = useState<string[]>([]);
   const [requestOpen, setRequestOpen] = useState(false);
-  const [reason, setReason] = useState('');
   const [requestMessage, setRequestMessage] = useState('');
-  const [sending, setSending] = useState(false);
 
   const fetchScopes = useCallback(async () => {
     try {
@@ -135,17 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider value={{ user, canEdit, canEditNetwork, canEditCustomers, requestPermission, refreshPermissions, loading, serverOffline, retryConnection: restoreSession, login, register, logout }}>
       {children}
-      {requestOpen && <div className="permission-overlay" role="presentation"><section className="permission-dialog" role="dialog" aria-modal="true" aria-labelledby="permission-title">
-        <h2 id="permission-title">Solicitar permiso de modificación</h2>
-        <p>Describe qué necesitas modificar o reparar. Un administrador decidirá qué acciones permitir y por cuánto tiempo.</p>
-        <form onSubmit={async event => { event.preventDefault(); if (!reason.trim()) return; setSending(true); setRequestMessage('');
-          try { const response = await apiFetch('/edit-requests', { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) }); const data = await response.json(); if (!response.ok) throw new Error(errorMessage(data, 'No se pudo enviar la petición.')); setReason(''); setRequestMessage('Petición enviada al administrador.'); }
-          catch (error) { setRequestMessage(error instanceof Error ? error.message : 'No se pudo enviar la petición.'); } finally { setSending(false); } }}>
-          <label>Descripción<textarea required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} rows={5} /></label>
-          {requestMessage && <p role="status">{requestMessage}</p>}
-          <div><button type="button" onClick={() => setRequestOpen(false)}>Cerrar</button><button type="submit" disabled={sending || !reason.trim()}>{sending ? 'Enviando…' : 'Enviar petición'}</button></div>
-        </form>
-      </section></div>}
+      {requestOpen && <PermissionRequestDialog initialMessage={requestMessage} onClose={() => setRequestOpen(false)} />}
     </AuthContext.Provider>
   );
 }

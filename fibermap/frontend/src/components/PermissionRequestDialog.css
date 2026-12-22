@@ -1,0 +1,34 @@
+.permission-request-dialog {
+  width: min(580px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 1.5rem;
+  overflow: auto;
+  color: #f8fafc;
+  background: #1e293b;
+  border: 1px solid #64748b;
+  border-radius: .8rem;
+  box-shadow: 0 18px 50px #0008;
+}
+.permission-request-dialog::backdrop { background: #000b; }
+.permission-request-dialog h2 { font-size: 1.3rem; margin: 0 0 .7rem; }
+.permission-request-dialog > p { color: #cbd5e1; line-height: 1.5; margin-bottom: 1rem; }
+.permission-request-dialog form { display: grid; gap: .6rem; }
+.permission-request-dialog label { font-weight: 600; }
+.permission-request-dialog textarea {
+  width: 100%;
+  min-height: 8rem;
+  resize: vertical;
+  padding: .75rem;
+  color: #f8fafc;
+  background: #0f172a;
+  border: 1px solid #94a3b8;
+  border-radius: .45rem;
+  line-height: 1.5;
+  font-size: 1rem;
+}
+.permission-request-dialog textarea::placeholder { color: #94a3b8; }
+.permission-request-dialog small { color: #cbd5e1; text-align: right; }
+.permission-request-dialog [role="alert"] { color: #fecaca; }
+.permission-request-dialog [role="status"] { color: #a7f3d0; }
+.permission-request-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .65rem; margin-top: .5rem; }
