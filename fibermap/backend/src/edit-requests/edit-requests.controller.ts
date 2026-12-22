@@ -65,4 +65,10 @@ export class EditRequestsController {
   ) {
     return this.requests.review(user.id, id, dto);
   }
+
+  @Roles('ADMIN')
+  @Post(':id/revoke')
+  revoke(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.requests.revoke(user.id, id);
+  }
 }

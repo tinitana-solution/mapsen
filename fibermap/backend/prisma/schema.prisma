@@ -20,6 +20,7 @@ model User {
   roles        Role[]    @relation("UserRoles")
   editRequests EditRequest[] @relation("RequestedEdits")
   editReviews  EditRequest[] @relation("ReviewedEdits")
+  editRevocations EditRequest[] @relation("RevokedEdits")
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -45,6 +46,9 @@ model EditRequest {
   response    String?           @db.VarChar(500)
   scopes      String[]          @default([])
   expiresAt   DateTime?
+  revokedAt   DateTime?
+  revokedById String?
+  revokedBy   User?             @relation("RevokedEdits", fields: [revokedById], references: [id])
 
   @@index([requesterId, status])
   @@index([status, createdAt])
