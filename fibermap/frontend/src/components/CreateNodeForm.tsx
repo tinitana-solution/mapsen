@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { X, MapPin, GripVertical } from 'lucide-react';
 import { useDraggablePanel } from '../lib/useDraggablePanel';
+import { validateCoordinates } from '../lib/validateCoordinates';
 import DismissibleAlert from './DismissibleAlert';
 import {
   ELEMENT_HELP,
@@ -55,6 +56,10 @@ export function CreateNodeForm({ lng, lat, kind, initialMangaType, cableId, addi
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!validateCoordinates(currentLat, currentLng)) {
+  setError('Las coordenadas ingresadas no son válidas.');
+  return;
+}
     setError(null);
     setSaving(true);
     try {
