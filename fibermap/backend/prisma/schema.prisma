@@ -18,10 +18,35 @@ model User {
   preferences  Json?
   lastLogin    DateTime?
   roles        Role[]    @relation("UserRoles")
+  editRequests EditRequest[] @relation("RequestedEdits")
+  editReviews  EditRequest[] @relation("ReviewedEdits")
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
   @@map("users")
+}
+
+enum EditRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model EditRequest {
+  id          String            @id @default(uuid())
+  requesterId String
+  requester   User              @relation("RequestedEdits", fields: [requesterId], references: [id])
+  reason      String            @db.VarChar(500)
+  status      EditRequestStatus @default(PENDING)
+  createdAt   DateTime          @default(now())
+  reviewerId  String?
+  reviewer    User?             @relation("ReviewedEdits", fields: [reviewerId], references: [id])
+  reviewedAt  DateTime?
+  response    String?           @db.VarChar(500)
+
+  @@index([requesterId, status])
+  @@index([status, createdAt])
+  @@map("edit_requests")
 }
 
 model Role {

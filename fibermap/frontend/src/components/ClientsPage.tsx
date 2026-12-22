@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { apiJson, apiList } from '../lib/api';
 import EditEntityModal from './EditEntityModal';
 import './ClientsPage.css';
@@ -23,6 +24,7 @@ interface ViabilityResult {
 }
 
 export default function ClientsPage() {
+  const { canEdit } = useAuth();
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -123,7 +125,7 @@ export default function ClientsPage() {
       <div className="clients-header">
         <div>
           <h2>Clientes y Viabilidad de Cobertura</h2>
-          <p>Verifica si una dirección puede conectarse a la red FTTH existente antes de registrarla.</p>
+          <p>Verifica si una dirección puede conectarse a la red FTTH existente.</p>
         </div>
         <button className="btn-secondary" onClick={fetchCustomers} aria-label="Actualizar lista de clientes" title="Actualizar lista">
           <RefreshCw size={14} aria-hidden="true" /> Actualizar
@@ -158,7 +160,7 @@ export default function ClientsPage() {
             )}
             {result.reason && <p className="viability-reason">{result.reason}</p>}
 
-            <div className="viability-save">
+            {canEdit && <div className="viability-save">
               <label className="visually-hidden" htmlFor={nameId}>Nombre del cliente</label>
               <input
                 id={nameId}
@@ -176,7 +178,7 @@ export default function ClientsPage() {
               <button className="btn-primary" onClick={handleSaveCustomer} disabled={saving}>
                 {saving ? 'Guardando...' : 'Guardar como cliente'}
               </button>
-            </div>
+            </div>}
           </div>
         )}
       </div>
@@ -194,13 +196,13 @@ export default function ClientsPage() {
                 <th>Estado</th>
                 <th>Distancia a caja</th>
                 <th>Lat / Lng</th>
-                <th>Acciones</th>
+                {canEdit && <th>Acciones</th>}
               </tr>
             </thead>
             <tbody>
               {customers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center' }}>
+                  <td colSpan={canEdit ? 6 : 5} style={{ textAlign: 'center' }}>
                     No hay clientes registrados
                   </td>
                 </tr>
@@ -216,10 +218,10 @@ export default function ClientsPage() {
                     <td>
                       {Number(c.latitude).toFixed(5)}, {Number(c.longitude).toFixed(5)}
                     </td>
-                    <td>
+                    {canEdit && <td>
                       <button className="btn-action view" onClick={() => setEditingCustomer(c)} aria-label={`Editar ${c.name}`}>Editar</button>
                       <button className="btn-action delete" onClick={() => handleDeleteCustomer(c.id)} aria-label={`Eliminar ${c.name}`}>Eliminar</button>
-                    </td>
+                    </td>}
                   </tr>
                 ))
               )}
@@ -228,7 +230,7 @@ export default function ClientsPage() {
         )}
       </div>
 
-      {editingCustomer && (
+      {canEdit && editingCustomer && (
         <EditEntityModal
           title={`Editar cliente: ${editingCustomer.name}`}
           initialValues={editingCustomer}

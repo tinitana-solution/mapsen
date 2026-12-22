@@ -56,7 +56,7 @@ interface ConnectionsTable {
 interface ConnectionsTableModalProps {
   elementKind: DeviceKind;
   elementId: string;
-  canRename: boolean;
+  canEdit: boolean;
   onCablesChanged: () => Promise<void>;
   onClose: () => void;
   onTrace: (fiberId?: string) => void;
@@ -69,6 +69,7 @@ const ENDPOINT_BY_KIND: Record<DeviceKind, string> = { ODF: 'odfs', MANGA: 'boxe
 const KIND_LABEL: Record<DeviceKind, string> = { ODF: 'ODF', MANGA: 'Manga', NAP: 'Caja NAP' };
 
 interface DeviceTableProps {
+  canEdit: boolean;
   name: string;
   terminals: DeviceTerminal[];
   // Con un hilo elegido en la tabla de la fibra, cada puerto se vuelve clicable para conectarlo.
@@ -96,7 +97,7 @@ function portCellStyle(terminal: DeviceTerminal) {
     color: textOnColor(first.color),
   };
 }
-function DeviceTable({ name, terminals, picking, busy, onPickTerminal, onRemoveLink, onOpenConnect }: DeviceTableProps) {
+function DeviceTable({ name, terminals, canEdit, picking, busy, onPickTerminal, onRemoveLink, onOpenConnect }: DeviceTableProps) {
   const groups = terminals.reduce<Array<{ name: string; items: DeviceTerminal[] }>>((acc, terminal) => {
     const last = acc[acc.length - 1];
     if (last && last.name === terminal.group) last.items.push(terminal);
@@ -124,7 +125,7 @@ function DeviceTable({ name, terminals, picking, busy, onPickTerminal, onRemoveL
               {group.items.map((terminal) => {
                 const capacity = terminal.key.startsWith('SPLITTER_') ? 1 : MAX_FIBERS_PER_PORT;
                 const full = terminal.fibers.length >= capacity;
-                const pickable = picking && !full;
+                const pickable = canEdit && picking && !full;
                 return (
                 <tr
                   key={terminal.key}
@@ -159,7 +160,7 @@ function DeviceTable({ name, terminals, picking, busy, onPickTerminal, onRemoveL
                           style={{ backgroundColor: fiberColorHex(fiber.color), color: textOnColor(fiber.color) }}
                         >
                           {fiber.cableCode} · hilo {fiber.number}
-                          {fiber.linkId && (
+                          {canEdit && fiber.linkId && (
                             <button
                               type="button"
                               className="device-table-unlink"
@@ -186,8 +187,8 @@ function DeviceTable({ name, terminals, picking, busy, onPickTerminal, onRemoveL
                       <button
                         type="button"
                         className="device-table-connect"
-                        disabled={busy}
-                        title="Conectar este puerto con otro dispositivo"
+                        disabled={busy || !canEdit}
+                        title={canEdit ? 'Conectar este puerto con otro dispositivo' : undefined}
                         onClick={(event) => { event.stopPropagation(); onOpenConnect(terminal); }}
                       >
                         {terminal.peers.map((peer) => <span key={peer}>{peer}</span>)}
@@ -196,9 +197,9 @@ function DeviceTable({ name, terminals, picking, busy, onPickTerminal, onRemoveL
                             → {KIND_LABEL[end.deviceType]} {end.deviceName}{end.portLabel ? ` · ${end.portLabel}` : ''}
                           </span>
                         ))}
-                        {terminal.peers.length === 0 && (terminal.remote ?? []).length === 0 && <span className="device-table-connect-empty">+ Conectar</span>}
+                        {terminal.peers.length === 0 && (terminal.remote ?? []).length === 0 && <span className="device-table-connect-empty">{canEdit ? '+ Conectar' : 'Sin conexión'}</span>}
                       </button>
-                      {terminal.connectionIds.length > 0 && (
+                      {canEdit && terminal.connectionIds.length > 0 && (
                         <button
                           type="button"
                           className="device-table-unlink"
@@ -229,7 +230,7 @@ function DeviceTable({ name, terminals, picking, busy, onPickTerminal, onRemoveL
 // Hoja de conexiones de un ODF, una manga o una caja NAP, en dos partes como la hoja de empalme de
 // Excel: a la izquierda cada fibra (hilo, buffer, servicio y en qué puerto entra) y a la derecha el
 // dispositivo (sus puertos y qué hilo entra en cada uno). Clic en un hilo y luego en un puerto los conecta.
-export default function ConnectionsTableModal({ elementKind, elementId, canRename, onCablesChanged, onClose, onTrace, integrationMode }: ConnectionsTableModalProps) {
+export default function ConnectionsTableModal({ elementKind, elementId, canEdit, onCablesChanged, onClose, onTrace, integrationMode }: ConnectionsTableModalProps) {
   const titleId = useId();
   const [table, setTable] = useState<ConnectionsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -505,8 +506,9 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
           {loading && <p className="muted">Cargando...</p>}
           {error && <DismissibleAlert className="cable-inspector-error" onClose={() => setError(null)}>{error}</DismissibleAlert>}
           {notice && <p role="status">{notice}</p>}
-          {integrationMode && table && table.cables.length < 2 && <p role="status">Esta manga necesita al menos dos fibras conectadas para integrar. Traza o conecta la otra fibra y vuelve a abrir la tabla.</p>}
-          {showIntegration && table && <section className="ordered-integration" aria-label="Integración automática en orden">
+          {!canEdit && <p className="connections-sheet-hint">Solo lectura. Puedes consultar las conexiones y trazar los hilos.</p>}
+          {canEdit && integrationMode && table && table.cables.length < 2 && <p role="status">Esta manga necesita al menos dos fibras conectadas para integrar. Traza o conecta la otra fibra y vuelve a abrir la tabla.</p>}
+          {canEdit && showIntegration && table && <section className="ordered-integration" aria-label="Integración automática en orden">
             <h3>Integración automática en orden</h3>
             <p>Los hilos se ordenan por número. Cada hilo de entrada alimenta un splitter; las salidas se reparten consecutivamente entre las entradas. Se crearán splitters 1:8 o 1:16 y no se modificarán hilos ya conectados.</p>
             <label>Fibra de entrada <select value={inputCableId} onChange={event => setInputCableId(event.target.value)} disabled={busy}><option value="">Selecciona una fibra</option>{table.cables.map(cable => <option key={cable.cableId} value={cable.cableId}>{cable.code} ({cable.buffers.flatMap(buffer => buffer.fibers).length} hilos)</option>)}</select></label>
@@ -527,7 +529,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
               </button>
             </div>
           )}
-          {showPorts && table && terminals.length > 0 && table.cables.length > 0 && (
+          {canEdit && showPorts && table && terminals.length > 0 && table.cables.length > 0 && (
             <div className={`connections-sheet-bar${picked ? ' is-picking' : ''}`} role="status">
               {picked ? (
                 <>
@@ -541,6 +543,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
           )}
           {table && !showPorts && table.terminals && (
             <FiberContinuityBoard
+              canEdit={canEdit}
               cables={table.cables}
               terminals={table.terminals}
               directMappings={fiberMappings}
@@ -556,7 +559,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
               onRemoveSplice={removeDirectSplice}
               onOpenFusion={elementKind === 'MANGA' ? () => setFusionModalOpen(true) : undefined}
               onSaveDescription={saveFiberDescription}
-              onRenameCable={canRename ? cableRenamed : undefined}
+              onRenameCable={canEdit ? cableRenamed : undefined}
               onCreateSplitter={elementKind === 'MANGA' ? createSplitter : undefined}
               onRemoveSplitter={removeSplitter}
               onConnect={(fiber, cableCode, terminal) => connectFiber({ fiberId: fiber.id, number: fiber.number, cableCode }, terminal)}
@@ -585,7 +588,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
                     <article className="odf-table-cable" key={cable.cableId}>
                       <h3>
                         {cableHeading(cable, index)}
-                        {canRename && <CableRenameButton cableId={cable.cableId} code={cable.code} disabled={busy} onRename={cableRenamed} />}
+                        {canEdit && <CableRenameButton cableId={cable.cableId} code={cable.code} disabled={busy} onRename={cableRenamed} />}
                         <small>{fiberCountLabel(cable.fiberCount)} · hilos {cable.fiberFrom} a {cable.fiberTo}{cable.name ? ` · ${cable.name}` : ''}</small>
                       </h3>
                       {buffers.length === 0 ? (
@@ -599,7 +602,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
                           caption={`Hilos de la fibra ${cable.code} en ${deviceName}`}
                           buffers={buffers}
                           showLinks
-                          busy={busy}
+                          busy={busy || !canEdit}
                           onSaveDescription={saveFiberDescription}
                           selectedId={picked?.fiberId ?? null}
                           onSelectRow={(row) => {
@@ -625,7 +628,8 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
                   <DeviceTable
                     name={deviceName}
                     terminals={terminals}
-                    picking={picked !== null}
+                    canEdit={canEdit}
+                    picking={canEdit && picked !== null}
                     busy={busy}
                     onPickTerminal={connect}
                     onRemoveLink={removeLink}
@@ -640,7 +644,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
           )}
         </div>
       </section>
-      {connecting && table && (
+      {canEdit && connecting && table && (
         <ConnectDeviceModal
           deviceKind={elementKind}
           deviceId={elementId}
@@ -655,7 +659,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, canRenam
           }}
         />
       )}
-      {fusionModalOpen && table && (
+      {canEdit && fusionModalOpen && table && (
         <FiberFusionModal
           cables={table.cables}
           mappings={fiberMappings}

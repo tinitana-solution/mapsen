@@ -39,6 +39,8 @@
 .splice-sheet-lines:has(g path.is-highlighted) { z-index: 6; }
 .splice-focus { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; overflow-wrap: anywhere; }
 .splice-sheet-fiber.has-route.is-linked { cursor: pointer; }
+.splice-sheet.is-read-only .splice-sheet-fiber { touch-action: auto; }
+.splice-sheet.is-read-only .splice-sheet-fiber:not(.has-route) { cursor: default; }
 .splice-sheet-header { flex-wrap: wrap; }
 .splice-sheet-header > div { min-width: 155px; }
 .splice-sheet-side, .splice-sheet-centre { position: relative; z-index: 2; min-width: 0; }.splice-sheet-side > h3, .splice-sheet-centre > h3 { margin: 0 0 .6rem; font-size: max(8px, calc(.82rem - var(--connection-font-reduction, 5px))); text-transform: uppercase; letter-spacing: .06em; color: #b8cae8; }.splice-sheet-out > h3 { text-align: right; }.splice-sheet-cable { border: 1px solid #40516c; border-radius: .45rem; overflow: hidden; margin-bottom: .75rem; background: rgba(5,13,28,.32); }.splice-sheet-cable > header { display: flex; align-items: center; gap: .35rem; padding: .45rem .55rem; background: #1d2b43; font-size: max(8px, calc(.72rem - var(--connection-font-reduction, 5px))); }.splice-sheet-cable > header span { margin-left: auto; color: #98abc9; font-size: max(8px, calc(.65rem - var(--connection-font-reduction, 5px))); }.splice-sheet-buffer { border-top: 1px solid rgba(122,145,180,.25); }.splice-sheet-buffer h4 { margin: 0; padding: .35rem .55rem; color: #aabbd6; font-size: max(8px, calc(.66rem - var(--connection-font-reduction, 5px))); font-weight: 500; }

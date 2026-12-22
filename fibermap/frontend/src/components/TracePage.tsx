@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Layers, Search, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { apiFetch, apiJson, apiList } from '../lib/api';
 import { fiberColorHex, fiberColorLabel, serviceText, textOnColor } from '../lib/fiberColors';
 import { readJson } from '../lib/network';
@@ -67,7 +68,7 @@ function TraceResult({ steps, truncated, onOpenConnections, fiberId, service, re
   fiberId: string;
   service: string | null | undefined;
   registering: boolean;
-  onRegister: (deviceName: string) => void;
+  onRegister?: (deviceName: string) => void;
 }) {
   const [branchId, setBranchId] = useState('');
   const byId = new Map(steps.map((step) => [step.id, step]));
@@ -141,11 +142,11 @@ function TraceResult({ steps, truncated, onOpenConnections, fiberId, service, re
                 </td>
                 <td>{step.portLabel ?? '—'}</td>
                 {showService && <td>
-                  {canRegister(step) && (service === destinationService(step.deviceName) ? 'Registrado' : (
+                  {canRegister(step) && (service === destinationService(step.deviceName) ? 'Registrado' : onRegister ? (
                     <button type="button" className="btn-secondary" disabled={registering} onClick={() => onRegister(step.deviceName)}>
                       Registrar servicio
                     </button>
-                  ))}
+                  ) : 'Sin registrar')}
                 </td>}
               </tr>
             ))}
@@ -162,6 +163,7 @@ function TraceWorkspace({ origin, initialFiberId, onOpenConnections, onChangeOri
   onOpenConnections: TracePageProps['onOpenConnections'];
   onChangeOrigin: () => void;
 }) {
+  const { canEdit } = useAuth();
   const [table, setTable] = useState<OriginTable | null>(null);
   const [cableId, setCableId] = useState('');
   const [fiberId, setFiberId] = useState('');
@@ -281,7 +283,7 @@ function TraceWorkspace({ origin, initialFiberId, onOpenConnections, onChangeOri
         </form>
       ))}
       {result && <TraceResult {...result} onOpenConnections={onOpenConnections} fiberId={fiberId}
-        service={selectedFiber?.service} registering={registering} onRegister={registerService} />}
+        service={selectedFiber?.service} registering={registering} onRegister={canEdit ? registerService : undefined} />}
     </section>
   );
 }

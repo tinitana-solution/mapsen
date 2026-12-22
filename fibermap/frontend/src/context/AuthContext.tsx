@@ -11,6 +11,8 @@ interface AuthUser {
 
 interface AuthContextValue {
   user: AuthUser | null;
+  canEdit: boolean;
+  refreshPermissions: () => Promise<void>;
   loading: boolean;
   // true cuando hay una sesión guardada pero el servidor no responde (no se cierra la sesión).
   serverOffline: boolean;
@@ -85,8 +87,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
+  const canEdit = user?.roles.some(role => role === 'ADMIN' || role === 'OPERATOR') ?? false;
+  const refreshPermissions = useCallback(async () => {
+    if (await auth.refreshAccessToken()) {
+      const response = await apiFetch('/auth/me');
+      if (response.ok) {
+        const updated: AuthUser = await response.json();
+        setUser(current => current?.id === updated.id ? { ...current, ...updated } : current);
+        return;
+      }
+    }
+    throw new Error('No se pudieron actualizar los permisos. Vuelve a iniciar sesión.');
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, loading, serverOffline, retryConnection: restoreSession, login, register, logout }}>
+    <AuthContext.Provider value={{ user, canEdit, refreshPermissions, loading, serverOffline, retryConnection: restoreSession, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   );

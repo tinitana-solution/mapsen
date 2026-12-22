@@ -4,6 +4,7 @@ import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
 import { Public } from './decorators/public.decorator.js';
+import { Roles } from './decorators/roles.decorator.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from './strategies/jwt.strategy.js';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto.js';
@@ -40,6 +41,7 @@ export class AuthController {
     return this.authService.getPreferences(user.id);
   }
 
+  @Roles('VIEWER', 'OPERATOR', 'ADMIN')
   @Patch('preferences')
   updatePreferences(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdatePreferencesDto) {
     return this.authService.updatePreferences(user.id, dto);

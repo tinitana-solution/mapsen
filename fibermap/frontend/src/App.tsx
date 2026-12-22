@@ -1,5 +1,6 @@
 import BoxSlackModal, { type BoxSlack } from './components/BoxSlackModal';
-import { Infinity as InfinityIcon } from 'lucide-react';
+import { ClipboardCheck, Infinity as InfinityIcon } from 'lucide-react';
+import EditRequestsPage from './components/EditRequestsPage';
 import { useHistory } from './lib/useHistory';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import Map, { NavigationControl, ScaleControl, Marker, Source, Layer } from 'react-map-gl/maplibre';
@@ -140,7 +141,7 @@ function markerShape(el: NetworkElement): React.CSSProperties {
 }
 
 function App() {
-  const { user, loading, logout, serverOffline, retryConnection } = useAuth();
+  const { user, canEdit, loading, logout, serverOffline, retryConnection } = useAuth();
   const [slackBox, setSlackBox] = useState<NetworkElement | null>(null);
   const [slackPole, setSlackPole] = useState<ImportedPole | null>(null);
   const [poleSlacks, setPoleSlacks] = useState<ImportedPole[]>([]);
@@ -445,9 +446,8 @@ function App() {
     return <AuthGate />;
   }
 
-  const canEditCable = user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR');
   const propertiesCable = selectedCable?.view === 'properties' ? cables.find(c => c.id === selectedCable.id) : undefined;
-  const previewColor = canEditCable && selectedCable?.view === 'properties' ? selectedCable.preview : undefined;
+  const previewColor = canEdit && selectedCable?.view === 'properties' ? selectedCable.preview : undefined;
 
   const addCablePoint = (point: RoutePoint) => {
     if (savingRoute) return;
@@ -921,14 +921,14 @@ function App() {
             <MapPin className="nav-icon" aria-hidden="true" />
             <span>Mapa FTTH</span>
           </button>
-          <button
+          {canEdit && <button
             className={`nav-item ${activeTab === 'pole-import' ? 'active' : ''}`}
             onClick={() => handleSelectTab('pole-import')}
             aria-current={activeTab === 'pole-import' ? 'page' : undefined}
           >
             <Upload className="nav-icon" aria-hidden="true" />
             <span>Importar postes KMZ</span>
-          </button>
+          </button>}
           <button
             className={`nav-item ${activeTab === 'nodes' ? 'active' : ''}`}
             onClick={() => handleSelectTab('nodes')}
@@ -944,6 +944,14 @@ function App() {
           >
             <Users className="nav-icon" aria-hidden="true" />
             <span>Clientes</span>
+          </button>
+          <button
+            className={`nav-item ${activeTab === 'edit-requests' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('edit-requests')}
+            aria-current={activeTab === 'edit-requests' ? 'page' : undefined}
+          >
+            <ClipboardCheck className="nav-icon" aria-hidden="true" />
+            <span>Peticiones</span>
           </button>
         </nav>
 
@@ -1079,7 +1087,7 @@ function App() {
                     event.stopPropagation();
                     if (cutBusy || savingRoute) return;
                     let selectedMarker = marker;
-                    if (marker.inferred && user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR')) {
+                    if (marker.inferred && canEdit) {
                       setCutBusy(true);
                       try {
                         const confirmed = await readJson(await apiFetch('/cables/cut-markers/confirm', { method: 'POST', body: JSON.stringify({ leftCableId: marker.cableId, rightCableId: marker.otherCableId }) }), 'No se pudo registrar el corte detectado') as { id: string };
@@ -1087,8 +1095,8 @@ function App() {
                         void fetchCutMarkers();
                       } catch (error) { setMapHint(error instanceof Error ? error.message : 'No se pudo registrar el corte detectado'); void fetchCutMarkers(); return; }
                       finally { setCutBusy(false); }
-                    } else if (marker.inferred && !marker.existingMangaId) {
-                      setMapHint('Se necesita un usuario con permisos de operación para gestionar este corte detectado.');
+                    } else if (!canEdit && !marker.existingMangaId) {
+                      setMapHint('Necesitas acceso de edición para gestionar este corte. Puedes solicitarlo en Peticiones.');
                       return;
                     }
                     if (selectedMarker.existingMangaId) { selectMapTool('select'); setConnectionsTableTarget({ kind: 'MANGA', id: selectedMarker.existingMangaId }); return; }
@@ -1491,7 +1499,7 @@ function App() {
               <CablePropertiesPanel
                 key={propertiesCable.id}
                 cable={propertiesCable}
-                canEdit={canEditCable}
+                canEdit={canEdit}
                 preview={previewColor}
                 onPreview={preview => setSelectedCable({ id: propertiesCable.id, view: 'properties', preview })}
                 onSaved={(color, inspect) => {
@@ -1506,11 +1514,12 @@ function App() {
               />
             )}
             {selectedCable?.view === 'inspector' && (
-              <CableInspectorModal cableId={selectedCable.id} canEdit={canEditCable} onClose={() => setSelectedCable(null)} onEditPath={startPathEdit} onChanged={fetchCables} confirmDelete={preferences.confirmDestructiveActions} />
+              <CableInspectorModal cableId={selectedCable.id} canEdit={canEdit} onClose={() => setSelectedCable(null)} onEditPath={startPathEdit} onChanged={fetchCables} confirmDelete={preferences.confirmDestructiveActions} />
             )}
         </div>
 
-        {activeTab === 'pole-import' && (
+        {activeTab === 'edit-requests' && <EditRequestsPage key={user.id} />}
+        {canEdit && activeTab === 'pole-import' && (
           <PoleImportPage onImportCompleted={fetchPoles} onOpenMap={() => handleSelectTab('map')} />
         )}
 
@@ -1535,7 +1544,7 @@ function App() {
           <ClientsPage />
         )}
 
-        {activeTab === 'box-editor' && (
+        {canEdit && activeTab === 'box-editor' && (
           <BoxEditorPage
             initialBoxId={preloadBoxId}
             onConsumeInitialBoxId={() => { setPreloadBoxId(null); setPreloadKind(null); }}
@@ -1565,13 +1574,13 @@ function App() {
 
       {connectionsTableTarget && (
         <ConnectionsTableModal elementKind={connectionsTableTarget.kind} elementId={connectionsTableTarget.id} integrationMode={connectionsTableTarget.integrationMode}
-          canRename={canEditCable} onCablesChanged={fetchCables}
+          canEdit={canEdit} onCablesChanged={fetchCables}
           onClose={() => { setConnectionsTableTarget(null); void fetchCutMarkers(); }}
           onTrace={(fiberId) => openTrace(connectionsTableTarget.kind, connectionsTableTarget.id, fiberId)} />
       )}
 
-      {slackBox && <BoxSlackModal key={slackBox.id} box={slackBox} canManage={user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR')} onClose={() => setSlackBox(null)} onChanged={fetchSlacks} />}
-      {slackPole && <BoxSlackModal key={`pole-${slackPole.id}`} pole={slackPole} canManage={user.roles.some(role => role === 'ADMIN' || role === 'OPERATOR')} onClose={() => setSlackPole(null)} onChanged={fetchSlacks} />}
+      {slackBox && <BoxSlackModal key={slackBox.id} box={slackBox} canManage={canEdit} onClose={() => setSlackBox(null)} onChanged={fetchSlacks} />}
+      {slackPole && <BoxSlackModal key={`pole-${slackPole.id}`} pole={slackPole} canManage={canEdit} onClose={() => setSlackPole(null)} onChanged={fetchSlacks} />}
       {editingElement && (
         <EditEntityModal
           title={`Editar ${ELEMENT_LABELS[editingElement.kind]}: ${editingElement.name || editingElement.code}`}

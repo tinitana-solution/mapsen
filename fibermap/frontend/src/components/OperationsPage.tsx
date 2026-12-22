@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Boxes, Cable, CheckCircle2, Download, Network, RefreshCw, Users } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { apiList } from '../lib/api';
 import { fiberCountLabel } from '../lib/network';
 import './OperationsPage.css';
@@ -29,6 +30,7 @@ function csvValue(value: unknown) {
 }
 
 export default function OperationsPage({ onNavigate }: OperationsPageProps) {
+  const { canEdit } = useAuth();
   const [data, setData] = useState<Record<string, Resource[]>>({});
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
@@ -137,7 +139,14 @@ export default function OperationsPage({ onNavigate }: OperationsPageProps) {
             <p className="operations-empty"><CheckCircle2 size={18} aria-hidden="true" /> Sin alertas operativas. La información registrada no presenta riesgos inmediatos.</p>
           ) : (
             <ul className="operations-alert-list">
-              {alerts.capacityAlerts.slice(0, 4).map(({ box, rate, used, capacity }) => <li key={`capacity-${box.id}`}><strong>{box.code}</strong><span>Capacidad alta: {used}/{capacity} puertos ({rate}%).</span><button type="button" onClick={() => onNavigate('box-editor')}>Gestionar conexiones</button></li>)}
+              {alerts.capacityAlerts.slice(0, 4).map(({ box, rate, used, capacity }) => (
+                <li key={`capacity-${box.id}`}>
+                  <strong>{box.code}</strong><span>Capacidad alta: {used}/{capacity} puertos ({rate}%).</span>
+                  <button type="button" onClick={() => onNavigate(canEdit ? 'box-editor' : 'nodes')}>
+                    {canEdit ? 'Gestionar conexiones' : 'Ver elementos'}
+                  </button>
+                </li>
+              ))}
               {alerts.inactive.slice(0, 3).map((item) => <li key={`inactive-${item.id}`}><strong>{item.code}</strong><span>Elemento {'inactivo'}; revisa su estado y trazabilidad.</span><button type="button" onClick={() => onNavigate('nodes')}>Revisar elemento</button></li>)}
               {alerts.prospects.slice(0, 3).map((item) => <li key={`customer-${item.id}`}><strong>{item.name}</strong><span>Cliente pendiente de evaluación o sin viabilidad.</span><button type="button" onClick={() => onNavigate('clients')}>Ver clientes</button></li>)}
             </ul>
@@ -147,9 +156,14 @@ export default function OperationsPage({ onNavigate }: OperationsPageProps) {
         <section className="operations-card">
           <div className="operations-card-title"><Network size={18} aria-hidden="true" /><h3>Guía de operación</h3></div>
           <ol className="operations-guide">
-            <li><span>1</span><div><strong>Registrar</strong><p>Ubica ODF, mangas y cajas NAP en el mapa; splitters y fusiones van en el Editor de Conexiones.</p><button type="button" onClick={() => onNavigate('box-editor')}>Abrir Editor de Conexiones</button></div></li>
-            <li><span>2</span><div><strong>Planificar en mapa</strong><p>Importa postes KMZ, ubica elementos y traza las fibras entre ellos.</p><button type="button" onClick={() => onNavigate('pole-import')}>Importar postes</button></div></li>
-            <li><span>3</span><div><strong>Verificar servicio</strong><p>Evalúa cobertura y documenta clientes.</p><button type="button" onClick={() => onNavigate('clients')}>Evaluar clientes</button></div></li>
+            {canEdit ? <>
+              <li><span>1</span><div><strong>Registrar</strong><p>Ubica los dispositivos en el mapa y configura las fusiones en el editor.</p><button type="button" onClick={() => onNavigate('box-editor')}>Abrir Editor de Conexiones</button></div></li>
+              <li><span>2</span><div><strong>Planificar en mapa</strong><p>Importa postes KMZ, ubica elementos y traza las fibras entre ellos.</p><button type="button" onClick={() => onNavigate('pole-import')}>Importar postes</button></div></li>
+            </> : <>
+              <li><span>1</span><div><strong>Consultar elementos</strong><p>Busca dispositivos y fibras por nombre o código.</p><button type="button" onClick={() => onNavigate('nodes')}>Ver elementos de red</button></div></li>
+              <li><span>2</span><div><strong>Explorar el mapa</strong><p>Selecciona una fibra o un dispositivo para consultar sus propiedades.</p><button type="button" onClick={() => onNavigate('map')}>Ver mapa</button></div></li>
+            </>}
+            <li><span>3</span><div><strong>Verificar servicio</strong><p>Consulta la cobertura de una dirección.</p><button type="button" onClick={() => onNavigate('clients')}>Evaluar clientes</button></div></li>
             <li><span>4</span><div><strong>Auditar continuidad</strong><p>Sigue puertos, splitters y enlaces ópticos desde el ODF hasta la ONU.</p><button type="button" onClick={() => onNavigate('trace')}>Abrir trazabilidad</button></div></li>
           </ol>
         </section>
@@ -164,7 +178,7 @@ export default function OperationsPage({ onNavigate }: OperationsPageProps) {
             <div><dt>Fibras</dt><dd>{summary.cables.length}</dd></div>
             <div><dt>Postes</dt><dd>{summary.poles.length}</dd></div>
           </dl>
-          <button type="button" className="operations-link" onClick={() => onNavigate('pole-import')}>Importar postes KMZ →</button>
+          {canEdit && <button type="button" className="operations-link" onClick={() => onNavigate('pole-import')}>Importar postes KMZ →</button>}
         </section>
       </div>
     </section>

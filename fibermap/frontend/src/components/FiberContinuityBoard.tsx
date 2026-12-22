@@ -14,6 +14,7 @@ export interface BoardTerminal { key: string; group: string; label: string; stat
 export interface BoardFiberMapping { id: string; inputFiberId: string; outputFiberId: string; }
 interface SelectedFiber { fiber: BoardFiber; cableCode: string; side: 'IN' | 'OUT' }
 interface Props {
+  canEdit: boolean;
   cables: BoardCable[];
   terminals: BoardTerminal[];
   directMappings?: BoardFiberMapping[];
@@ -55,7 +56,7 @@ export function FiberDescriptionInput({ fiber, disabled, onSave }: { fiber: Boar
   return <input className="splice-fiber-description" value={value} disabled={disabled || saving} placeholder="Descripción" aria-label={`Descripción del hilo ${fiber.number}`} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onChange={(event) => setValue(event.target.value)} onBlur={() => void commit()} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.preventDefault(); setValue(fiber.description ?? ''); } }} />;
 }
 
-export default function FiberContinuityBoard({ cables, terminals, directMappings = [], lastCreatedDirectId, showSplicePassThrough = false, busy = false, onSplice, onRemoveSplice, onOpenFusion, onSaveDescription, onRenameCable, onCreateSplitter, onRemoveSplitter, onConnect }: Props) {
+export default function FiberContinuityBoard({ canEdit, cables, terminals, directMappings = [], lastCreatedDirectId, showSplicePassThrough = false, busy = false, onSplice, onRemoveSplice, onOpenFusion, onSaveDescription, onRenameCable, onCreateSplitter, onRemoveSplitter, onConnect }: Props) {
   const boardRef = useRef<HTMLDivElement>(null);
   const fiberRefs = useRef(new Map<string, HTMLElement>());
   const terminalRefs = useRef(new Map<string, HTMLElement>());
@@ -64,7 +65,8 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
   const [selected, setSelected] = useState<SelectedFiber | null>(null);
   const [dragging, setDragging] = useState<(SelectedFiber & { from: Point; cursor: Point }) | null>(null);
   const [boardNotice, setBoardNotice] = useState<string | null>(null);
-  const [removalMode, setRemovalMode] = useState(false);
+  const [removing, setRemovalMode] = useState(false);
+  const removalMode = canEdit && removing;
   const [highlightedConnectionId, setHighlightedConnectionId] = useState<string | null>(null);
   const [splitterName, setSplitterName] = useState('');
   const [showDirect, setShowDirect] = useState(true);
@@ -161,7 +163,7 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
   const freeSpliceTerminal = () => terminals.find((terminal) => terminal.fibers.length === 0 && (terminal.key.startsWith('BOX_PORT_NUMBER:') || terminal.key.startsWith('BOX_PORT:')));
   const connectToTerminal = async (item: SelectedFiber, terminal: BoardTerminal) => { await onConnect(item.fiber, item.cableCode, terminal); setSelected(null); };
   const splice = async (source: SelectedFiber, target: SelectedFiber) => {
-    if (source.side === target.side || source.fiber.id === target.fiber.id) return;
+    if (!canEdit || source.side === target.side || source.fiber.id === target.fiber.id) return;
     if (onSplice) {
       await onSplice(source.fiber, source.cableCode, target.fiber, target.cableCode);
       setSelected(null);
@@ -187,7 +189,7 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
       const fiberKey = element?.closest<HTMLElement>('[data-sheet-fiber]')?.dataset.sheetFiber;
       const active = dragging;
       setDragging(null);
-      if (busy || !active) return;
+      if (!canEdit || busy || !active) return;
       const terminal = terminals.find((item) => item.key === terminalKey);
       if (terminal) { await connectToTerminal(active, terminal); return; }
       if (!fiberKey) return;
@@ -208,7 +210,7 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end, { once: true });
     return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); };
-  }, [busy, dragging, inputCables, outputCables, selected, terminals]);
+  }, [canEdit, busy, dragging, inputCables, outputCables, selected, terminals]);
 
   const chooseFiber = (item: SelectedFiber) => {
     if (busy || item.fiber.links?.length) return;
@@ -277,7 +279,7 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
         <header>
           <Cable size={14} aria-hidden="true" />
           <strong title={cable.code}>{cable.code}</strong>
-          {onRenameCable && <CableRenameButton cableId={cable.cableId} code={cable.code} disabled={busy} onRename={onRenameCable} />}
+          {canEdit && onRenameCable && <CableRenameButton cableId={cable.cableId} code={cable.code} disabled={busy} onRename={onRenameCable} />}
           <span>{side === 'IN' ? 'Entrada' : 'Salida'}</span>
         </header>
         {cable.buffers.map((buffer) => <section className="splice-sheet-buffer" key={`${side}-${cable.cableId}-${buffer.number}`}>
@@ -292,13 +294,13 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
             const route = splitterByFiber.get(pointKey(side, fiber.id));
             const highlighted = route ? focus?.keys.has(route.portKey) : showDirect && directMapping?.id === highlightedConnectionId;
             const pin = <i ref={(el) => { const key = pointKey(side, fiber.id); if (el) fiberRefs.current.set(key, el); else fiberRefs.current.delete(key); }} className="splice-fiber-pin" aria-hidden="true" />;
-            const description = onSaveDescription && <FiberDescriptionInput fiber={fiber} disabled={busy} onSave={onSaveDescription} />;
-            const title = route?.label ?? (directMapping ? 'Haz clic para resaltar su conexión' : onOpenFusion ? 'Usa “Fusionar por buffers”' : linked ? `Conectado a ${fiber.links?.join(', ')}` : 'Arrastra al cuadro opuesto');
+            const description = onSaveDescription && <FiberDescriptionInput fiber={fiber} disabled={busy || !canEdit} onSave={onSaveDescription} />;
+            const title = route?.label ?? (directMapping ? 'Haz clic para resaltar su conexión' : linked ? `Conectado a ${fiber.links?.join(', ')}` : !canEdit ? undefined : onOpenFusion ? 'Usa “Fusionar por buffers”' : 'Arrastra al cuadro opuesto');
             return <div key={pointKey(side, fiber.id)} data-sheet-fiber={pointKey(side, fiber.id)}
               className={`splice-sheet-fiber ${active ? 'is-selected' : ''} ${linked ? 'is-linked' : ''} ${route ? 'has-route' : ''} ${highlighted ? 'is-highlighted' : ''} ${busy ? 'is-disabled' : ''}`}
               style={{ '--fiber-color': fiberColorHex(fiber.color), '--fiber-text': textOnColor(fiber.color) } as React.CSSProperties}
               aria-disabled={busy} title={title}
-              onPointerDown={(event) => { if (!busy && !linked && !onOpenFusion) beginDrag(event, item); }}
+              onPointerDown={(event) => { if (canEdit && !busy && !linked && !onOpenFusion) beginDrag(event, item); }}
               onClick={() => {
                 if (busy || removalMode) return;
                 if (suppressNextFiberClick.current) { suppressNextFiberClick.current = false; return; }
@@ -309,7 +311,7 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
                   setHighlightedConnectionId(current => current === directMapping.id ? null : directMapping.id);
                   return;
                 }
-                if (!linked && !onOpenFusion) chooseFiber(item);
+                if (canEdit && !linked && !onOpenFusion) chooseFiber(item);
               }}>
               {side === 'OUT' && pin}
               <b>{String(fiber.number).padStart(2, '0')}</b>
@@ -324,8 +326,8 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
     </section>
   );
 
-  return <section className="splice-sheet" aria-label="Hoja de empalmes">
-    <header className="splice-sheet-header"><GitFork size={17} aria-hidden="true" /><div><strong>Mapa de continuidad</strong><span>Selecciona un hilo o un puerto conectado para resaltar su ruta.</span>{boardNotice && <small className="splice-sheet-notice">{boardNotice}</small>}</div>{onOpenFusion && <button type="button" className="splice-fusion-open" disabled={busy} onClick={onOpenFusion}>Fusionar por buffers</button>}{onRemoveSplice && <button type="button" className={`splice-remove-toggle ${removalMode ? 'is-active' : ''}`} disabled={busy || removableConnections.length === 0} title={removableConnections.length === 0 ? 'No hay conexiones registradas para eliminar' : undefined} onClick={() => setRemovalMode((active) => !active)}>{removalMode ? 'Cancelar borrado' : `Eliminar conexiones${removableConnections.length ? ` (${removableConnections.length})` : ''}`}</button>}</header>
+  return <section className={canEdit ? 'splice-sheet' : 'splice-sheet is-read-only'} aria-label="Hoja de empalmes">
+    <header className="splice-sheet-header"><GitFork size={17} aria-hidden="true" /><div><strong>Mapa de continuidad</strong><span>Selecciona un hilo o un puerto conectado para resaltar su ruta.</span>{boardNotice && <small className="splice-sheet-notice">{boardNotice}</small>}</div>{canEdit && onOpenFusion && <button type="button" className="splice-fusion-open" disabled={busy} onClick={onOpenFusion}>Fusionar por buffers</button>}{canEdit && onRemoveSplice && <button type="button" className={`splice-remove-toggle ${removalMode ? 'is-active' : ''}`} disabled={busy || removableConnections.length === 0} title={removableConnections.length === 0 ? 'No hay conexiones registradas para eliminar' : undefined} onClick={() => setRemovalMode((active) => !active)}>{removalMode ? 'Cancelar borrado' : `Eliminar conexiones${removableConnections.length ? ` (${removableConnections.length})` : ''}`}</button>}</header>
     <div className="splice-visibility" role="group" aria-label="Mostrar conexiones">
       <button type="button" aria-pressed={showDirect}
         onClick={() => setShowDirect(current => !current)}>
@@ -392,12 +394,12 @@ export default function FiberContinuityBoard({ cables, terminals, directMappings
               <span>{splitter.ratio} · {connected} de {splitter.outputs.length} en uso</span>
             </div>
             {splitter.input && renderPort(splitter.input)}
-            {onRemoveSplitter && <button type="button" className="splice-splitter-remove" disabled={busy}
+            {canEdit && onRemoveSplitter && <button type="button" className="splice-splitter-remove" disabled={busy}
               onClick={() => void onRemoveSplitter(splitter.id, splitter.title, connectionCount)}>Eliminar splitter</button>}
           </article>;
         })}
       </section>}
-      {onCreateSplitter && <footer className="splice-splitter-footer">
+      {canEdit && onCreateSplitter && <footer className="splice-splitter-footer">
         <div><strong>Crear splitter en esta manga</strong><span>Una entrada común y 8 o 16 salidas.</span></div>
         <label>Nombre <input value={splitterName} maxLength={100} placeholder="Opcional" disabled={busy} onChange={(event) => setSplitterName(event.target.value)} /></label>
         <button type="button" disabled={busy} onClick={() => void onCreateSplitter('1:8', splitterName.trim()).then(() => setSplitterName('')).catch(() => undefined)}>Crear splitter 1:8</button>

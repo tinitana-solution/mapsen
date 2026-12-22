@@ -1,5 +1,6 @@
 import { useState, useEffect, useId } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import EditEntityModal from './EditEntityModal';
 import {
@@ -29,6 +30,7 @@ interface NodesPageProps {
 // "Elementos de Red" es el único lugar para ver todo lo colocado en el mapa: ODF,
 // mangas y cajas NAP (puntos) y las fibras (líneas), con búsqueda y filtro por tipo.
 export default function NodesPage({ onViewElement, onViewFiber }: NodesPageProps) {
+  const { canEdit } = useAuth();
   const [items, setItems] = useState<NetworkElement[]>([]);
   const [fibers, setFibers] = useState<FiberRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -171,8 +173,10 @@ export default function NodesPage({ onViewElement, onViewFiber }: NodesPageProps
                     <td>{item.lat.toFixed(5)}, {item.lng.toFixed(5)}</td>
                     <td>
                       <button className="btn-action view" onClick={() => onViewElement?.(item)} aria-label={`Ver ${item.code} en el mapa`}>Ver</button>
-                      <button className="btn-action edit" onClick={() => setEditingItem(item)} aria-label={`Editar ${item.code}`}>Editar</button>
-                      <button className="btn-action delete" onClick={() => handleDelete(item)} aria-label={`Eliminar ${item.code}`}>Eliminar</button>
+                      {canEdit && <>
+                        <button className="btn-action edit" onClick={() => setEditingItem(item)} aria-label={`Editar ${item.code}`}>Editar</button>
+                        <button className="btn-action delete" onClick={() => handleDelete(item)} aria-label={`Eliminar ${item.code}`}>Eliminar</button>
+                      </>}
                     </td>
                   </tr>
                 ))
@@ -199,7 +203,7 @@ export default function NodesPage({ onViewElement, onViewFiber }: NodesPageProps
               </thead>
               <tbody>
                 {visibleFibers.length === 0 ? (
-                  <tr><td colSpan={5} style={{ textAlign: 'center' }}>No hay fibras registradas. Trázalas desde el mapa.</td></tr>
+                  <tr><td colSpan={5} style={{ textAlign: 'center' }}>No hay fibras registradas.{canEdit && ' Trázalas desde el mapa.'}</td></tr>
                 ) : (
                   visibleFibers.map((fiber) => (
                     <tr key={fiber.id}>
@@ -209,8 +213,10 @@ export default function NodesPage({ onViewElement, onViewFiber }: NodesPageProps
                       <td><span className={`badge status-${fiber.status.toLowerCase()}`}>{fiber.status}</span></td>
                       <td>
                         <button className="btn-action view" onClick={() => onViewFiber?.(fiber)} aria-label={`Ver ${fiber.code} en el mapa`}>Ver</button>
-                        <button className="btn-action edit" onClick={() => setEditingFiber(fiber)} aria-label={`Editar ${fiber.code}`}>Editar</button>
-                        <button className="btn-action delete" onClick={() => handleDeleteFiber(fiber)} aria-label={`Eliminar ${fiber.code}`}>Eliminar</button>
+                        {canEdit && <>
+                          <button className="btn-action edit" onClick={() => setEditingFiber(fiber)} aria-label={`Editar ${fiber.code}`}>Editar</button>
+                          <button className="btn-action delete" onClick={() => handleDeleteFiber(fiber)} aria-label={`Eliminar ${fiber.code}`}>Eliminar</button>
+                        </>}
                       </td>
                     </tr>
                   ))
@@ -221,7 +227,7 @@ export default function NodesPage({ onViewElement, onViewFiber }: NodesPageProps
         </>
       )}
 
-      {editingItem && (
+      {canEdit && editingItem && (
         <EditEntityModal
           title={`Editar ${ELEMENT_LABELS[editingItem.kind]}: ${editingItem.code}`}
           initialValues={elementEditValues(editingItem)}
@@ -231,7 +237,7 @@ export default function NodesPage({ onViewElement, onViewFiber }: NodesPageProps
         />
       )}
 
-      {editingFiber && (
+      {canEdit && editingFiber && (
         <EditEntityModal
           title={`Editar fibra: ${editingFiber.code}`}
           initialValues={{ ...editingFiber, fiberCount: String(editingFiber.fiberCount) }}

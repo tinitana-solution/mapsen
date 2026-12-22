@@ -163,4 +163,4 @@ export async function pingServer(timeoutMs = 4000): Promise<boolean> {
   }
 }
 
-export const auth = { getTokens, setTokens, clearTokens };
+export const auth = { getTokens, setTokens, clearTokens, refreshAccessToken };
