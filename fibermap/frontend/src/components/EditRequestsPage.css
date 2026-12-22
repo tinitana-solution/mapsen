@@ -1,4 +1,11 @@
 .edit-requests { overflow-y: auto; }
+.permission-overlay { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 1rem; background: #000b; }
+.permission-dialog { width: min(100%, 580px); max-height: 90vh; overflow: auto; display: grid; gap: 1rem; padding: 1.5rem; border-radius: .8rem; background: #1e293b; border: 1px solid #475569; color: white; }
+.permission-dialog form, .permission-dialog fieldset { display: grid; gap: .7rem; }
+.permission-dialog label { display: block; }
+.permission-dialog textarea, .permission-dialog select { display: block; width: 100%; margin-top: .4rem; padding: .7rem; border: 1px solid #64748b; border-radius: .4rem; background: #0f172a; color: white; }
+.permission-dialog fieldset { border: 1px solid #475569; padding: .8rem; }
+.permission-dialog button { margin: .3rem; padding: .6rem; }
 .requests-content {
   width: min(100%, 820px);
   margin-inline: auto;

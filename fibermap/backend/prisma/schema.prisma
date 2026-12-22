@@ -43,6 +43,8 @@ model EditRequest {
   reviewer    User?             @relation("ReviewedEdits", fields: [reviewerId], references: [id])
   reviewedAt  DateTime?
   response    String?           @db.VarChar(500)
+  scopes      String[]          @default([])
+  expiresAt   DateTime?
 
   @@index([requesterId, status])
   @@index([status, createdAt])

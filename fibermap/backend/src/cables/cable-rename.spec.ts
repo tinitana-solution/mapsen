@@ -46,16 +46,16 @@ function setup() {
 }
 
 describe('nombre de la fibra en dispositivos', () => {
-  it.each(['update', 'remove'] as const)('limita %s a administradores y operadores', method => {
-    const guard = new RolesGuard(new Reflector());
+  it.each(['update', 'remove'] as const)('limita %s a administradores o permisos vigentes', async method => {
+    const guard = new RolesGuard(new Reflector(), { editRequest: { findFirst: vi.fn().mockResolvedValue(null) } } as never);
     const canEdit = (role: string) => guard.canActivate({
       getHandler: () => CablesController.prototype[method],
       getClass: () => CablesController,
-      switchToHttp: () => ({ getRequest: () => ({ user: { roles: [role] } }) }),
+      switchToHttp: () => ({ getRequest: () => ({ method: method === 'remove' ? 'DELETE' : 'PATCH', user: { id: 'u', roles: [role] } }) }),
     } as never);
-    expect(canEdit('ADMIN')).toBe(true);
-    expect(canEdit('OPERATOR')).toBe(true);
-    expect(() => canEdit('VIEWER')).toThrow(ForbiddenException);
+    await expect(canEdit('ADMIN')).resolves.toBe(true);
+    await expect(canEdit('OPERATOR')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(canEdit('VIEWER')).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it.each(['MANGA', 'NAP', 'ODF'] as const)('actualiza el nombre en %s sin cambiar hilos ni puertos', async kind => {

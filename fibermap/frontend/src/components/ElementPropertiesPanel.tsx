@@ -23,7 +23,7 @@ export function ElementPropertiesPanel({
   onViewConnectionsTable,
   onViewSlacks,
 }: ElementPropertiesPanelProps) {
-  const { canEdit } = useAuth();
+  const { canEdit, requestPermission } = useAuth();
   const titleId = useId();
   const closeBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -97,9 +97,9 @@ export function ElementPropertiesPanel({
 
       <div className="panel-actions">
         {onViewSlacks && (element.kind === 'NAP' || element.kind === 'MANGA') && <button className="action-btn" onClick={onViewSlacks}><InfinityIcon size={16} aria-hidden="true" /> Reservas de cable</button>}
-        {canEdit && <button className="action-btn" onClick={onEdit} aria-label="Editar elemento">
+        <button className="action-btn" onClick={canEdit ? onEdit : requestPermission} aria-label="Editar elemento">
           <Edit size={16} aria-hidden="true" /> Editar
-        </button>}
+        </button>
         {onViewConnectionsTable && (
           <button
             className="action-btn primary"
@@ -109,9 +109,9 @@ export function ElementPropertiesPanel({
             <Table2 size={16} aria-hidden="true" /> {element.kind === 'ODF' ? 'Tabla de puertos' : 'Tabla de conexiones'}
           </button>
         )}
-        {canEdit && <button className="action-btn danger" onClick={onDelete} aria-label="Eliminar elemento">
+        <button className="action-btn danger" onClick={canEdit ? onDelete : requestPermission} aria-label="Eliminar elemento">
           <Trash2 size={16} aria-hidden="true" /> Eliminar
-        </button>}
+        </button>
       </div>
     </div>
   );

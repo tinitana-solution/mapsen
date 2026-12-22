@@ -131,6 +131,11 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
     }
   }
 
+  if (res.status === 403 && ['POST', 'PUT', 'PATCH', 'DELETE'].includes((options.method ?? 'GET').toUpperCase())
+    && !path.startsWith('/auth/') && !path.startsWith('/edit-requests')) {
+    window.dispatchEvent(new Event('fibermap:permission-required'));
+  }
+
   return res;
 }
 

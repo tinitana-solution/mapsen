@@ -16,8 +16,8 @@ async function access(db: Prisma.TransactionClient, userId: string) {
   if (user?.status !== 'ACTIVE') throw new ForbiddenException('La cuenta no está activa.');
   const roles = user.roles.map(role => role.name);
   const canReview = roles.includes('ADMIN');
-  const canEdit = canReview || roles.includes('OPERATOR');
-  return { canReview, canEdit, canRequest: !canEdit && roles.includes('VIEWER') };
+  const canEdit = canReview;
+  return { canReview, canEdit, canRequest: !canReview && (roles.includes('VIEWER') || roles.includes('OPERATOR')) };
 }
 
 @Injectable()
@@ -31,7 +31,8 @@ export class EditRequestsService {
       include: participants,
       orderBy: { createdAt: 'desc' },
     });
-    return { ...permissions, requests };
+    const scopes = permissions.canReview ? [] : [...new Set(requests.filter(r => r.status === 'APPROVED' && r.expiresAt && r.expiresAt > new Date()).flatMap(r => r.scopes))];
+    return { ...permissions, canEdit: permissions.canReview || scopes.length > 0, scopes, requests };
   }
 
   // La lectura de pendientes y la escritura forman una sola operación, incluso si
@@ -50,7 +51,7 @@ export class EditRequestsService {
   create(userId: string, reason: string) {
     return this.transact(async tx => {
       if (!(await access(tx, userId)).canRequest) {
-        throw new ForbiddenException('Solo un visualizador sin acceso de edición puede solicitarlo.');
+        throw new ForbiddenException('Solo un técnico o visualizador puede solicitar edición.');
       }
       const pending = await tx.editRequest.findFirst({
         where: { requesterId: userId, status: 'PENDING' },
@@ -71,18 +72,12 @@ export class EditRequestsService {
       if (request.requesterId === reviewerId) throw new ForbiddenException('No puedes resolver tu propia petición.');
       if (request.status !== 'PENDING') throw new ConflictException('La petición ya fue resuelta.');
 
-      if (dto.status === 'APPROVED') {
-        if (!(await access(tx, request.requesterId)).canRequest) {
-          throw new ConflictException('El solicitante ya no es visualizador. Revisa sus permisos.');
-        }
-        await tx.user.update({
-          where: { id: request.requesterId },
-          data: { roles: { disconnect: { name: 'VIEWER' }, connect: { name: 'OPERATOR' } } },
-        });
-      }
+      if (dto.status === 'APPROVED' && !(await access(tx, request.requesterId)).canRequest)
+        throw new ConflictException('El solicitante ya no puede recibir permisos de edición.');
       return tx.editRequest.update({
         where: { id, status: 'PENDING' },
-        data: { reviewerId, status: dto.status, reviewedAt: new Date(), response: dto.response || null },
+        data: { reviewerId, status: dto.status, reviewedAt: new Date(), response: dto.response || null,
+          scopes: dto.status === 'APPROVED' ? dto.scopes : [], expiresAt: dto.status === 'APPROVED' ? new Date(Date.now() + dto.durationMinutes! * 60000) : null },
         include: participants,
       });
     });

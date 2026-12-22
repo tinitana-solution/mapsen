@@ -18,16 +18,17 @@ const TOOLS = [
 ];
 
 export function MapToolbar({ activeTool, onToolSelect }: MapToolbarProps) {
-  const { canEdit } = useAuth();
+  const { canEditNetwork: canEdit, requestPermission } = useAuth();
   const [mangaMenuOpen, setMangaMenuOpen] = useState(false);
   const [operationsOpen, setOperationsOpen] = useState(false);
   return (
     <div className="map-toolbar" role="toolbar" aria-label="Herramientas del mapa" aria-orientation="horizontal">
-      {TOOLS.filter(tool => canEdit || tool.id === 'select' || tool.id === 'reserve').map((tool) => (
+      {TOOLS.map((tool) => (
         <button
           key={tool.id}
           className={`toolbar-btn icon-button ${activeTool === tool.id || (tool.id === 'add-manga' && activeTool === 'add-manga-empalme') ? 'active' : ''}`}
           onClick={() => {
+            if (!canEdit && tool.id !== 'select' && tool.id !== 'reserve') { requestPermission(); return; }
             setOperationsOpen(false);
             if (tool.id === 'add-manga') setMangaMenuOpen((open) => !open);
             else { setMangaMenuOpen(false); onToolSelect(tool.id); }
@@ -41,7 +42,7 @@ export function MapToolbar({ activeTool, onToolSelect }: MapToolbarProps) {
           <span className="tooltip">{tool.label}</span>
         </button>
       ))}
-      {canEdit && <button type="button" className={`toolbar-btn icon-button ${operationsOpen || activeTool.startsWith('fiber-operation-') ? 'active' : ''}`} aria-label="Operaciones de fibra" title="Operaciones de fibra" aria-expanded={operationsOpen} onClick={() => { setMangaMenuOpen(false); setOperationsOpen(open => !open); }}>
+      {<button type="button" className={`toolbar-btn icon-button ${operationsOpen || activeTool.startsWith('fiber-operation-') ? 'active' : ''}`} aria-label="Operaciones de fibra" title="Operaciones de fibra" aria-expanded={operationsOpen} onClick={() => { if (!canEdit) { requestPermission(); return; } setMangaMenuOpen(false); setOperationsOpen(open => !open); }}>
         <Scissors size={20} aria-hidden="true" /><span className="tooltip">Operaciones de fibra</span>
       </button>}
       {canEdit && mangaMenuOpen && <div className="manga-tool-menu" role="group" aria-label="Tipo de manga">
