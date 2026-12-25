@@ -79,7 +79,9 @@ export class CablesService {
     });
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.cableRouteNode.deleteMany({ where: { cableId } });
+      // Las marcas de corte también viven en esta tabla y deben sobrevivir a
+      // la actualización de la secuencia de postes y dispositivos.
+      await tx.cableRouteNode.deleteMany({ where: { cableId, nodeType: { not: 'CUT_MARKER' } } });
 
       await tx.cableRouteNode.createMany({
         data: nodes,
