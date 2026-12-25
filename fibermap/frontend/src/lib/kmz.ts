@@ -28,7 +28,9 @@ export class ImportCancelled extends Error {
 // por partes y de cada <Placemark> solo se conserva lo necesario, sin armar nunca el texto completo.
 const MAX_PLACEMARK_CHARS = 2_000_000;
 const MAX_PARSED_POLES = 600_000;
-const END_TAG = '</Placemark>';
+const PLACEMARK_START = /<(?:[\w.-]+:)?Placemark(?=[\s>])/g;
+const PLACEMARK_END = /<\/(?:[\w.-]+:)?Placemark\s*>/g;
+const TAG_TAIL = 256;
 
 const ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'", '&apos;': "'" };
 const decodeEntities = (text: string) => text.replace(/&(?:lt|gt|amp|quot|apos|#39);/g, (m) => ENTITIES[m] ?? m);
@@ -45,9 +47,9 @@ const FIELD_PATTERNS = Object.fromEntries(
   FIELD_LABELS.map((label) => [label, new RegExp(`<td>\\s*${label}\\s*</td>\\s*<td>([^<]*)</td>`, 'i')]),
 ) as Record<FieldLabel, RegExp>;
 
-const POINT_PATTERN = /<Point[\s>][\s\S]*?<coordinates>\s*([^<]+?)\s*<\/coordinates>/;
-const NAME_PATTERN = /<name>([\s\S]*?)<\/name>/;
-const DESCRIPTION_PATTERN = /<description>([\s\S]*?)<\/description>/;
+const POINT_PATTERN = /<(?:[\w.-]+:)?Point[\s>][\s\S]*?<(?:[\w.-]+:)?coordinates\s*>\s*([^<]+?)\s*<\/(?:[\w.-]+:)?coordinates\s*>/;
+const NAME_PATTERN = /<(?:[\w.-]+:)?name\s*>([\s\S]*?)<\/(?:[\w.-]+:)?name\s*>/;
+const DESCRIPTION_PATTERN = /<(?:[\w.-]+:)?description\s*>([\s\S]*?)<\/(?:[\w.-]+:)?description\s*>/;
 
 function materialOf(subtype: string | undefined): string {
   const text = (subtype ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -65,12 +67,13 @@ const slug = (value: string) => value.trim().replace(/\s+/g, '-').replace(/[^a-z
 export function parsePlacemark(block: string, index: number): ParsedPole | null {
   const point = POINT_PATTERN.exec(block);
   if (!point) return null;
-  const [lonText, latText] = point[1].split(',');
+  const [lonText, latText] = point[1].trim().split(/\s+/)[0].split(',');
+  if (!lonText?.trim() || !latText?.trim()) return null;
   const longitude = Number(lonText);
   const latitude = Number(latText);
   if (!Number.isFinite(longitude) || !Number.isFinite(latitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
 
-  const rawName = cleanValue(NAME_PATTERN.exec(block)?.[1]);
+  const rawName = cleanValue(NAME_PATTERN.exec(block)?.[1]?.replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1'));
   const description = (DESCRIPTION_PATTERN.exec(block)?.[1] ?? '').replace(/^\s*<!\[CDATA\[/, '').replace(/\]\]>\s*$/, '');
 
   const field = (label: FieldLabel) => cleanValue(FIELD_PATTERNS[label].exec(description)?.[1]);
@@ -118,24 +121,28 @@ export function extractPlacemarks(buffer: string, onBlock: (block: string) => vo
   let pos = 0;
   for (;;) {
     if (state.skipping) {
-      const end = buffer.indexOf(END_TAG, pos);
-      if (end === -1) return buffer.slice(Math.max(pos, buffer.length - END_TAG.length));
-      pos = end + END_TAG.length;
+      PLACEMARK_END.lastIndex = pos;
+      const end = PLACEMARK_END.exec(buffer);
+      if (!end) return buffer.slice(Math.max(pos, buffer.length - TAG_TAIL));
+      pos = end.index + end[0].length;
       state.skipping = false;
       continue;
     }
-    const start = buffer.indexOf('<Placemark', pos);
-    if (start === -1) return buffer.slice(Math.max(pos, buffer.length - '<Placemark'.length));
-    const end = buffer.indexOf(END_TAG, start);
-    if (end === -1) {
+    PLACEMARK_START.lastIndex = pos;
+    const match = PLACEMARK_START.exec(buffer);
+    if (!match) return buffer.slice(Math.max(pos, buffer.length - TAG_TAIL));
+    const start = match.index;
+    PLACEMARK_END.lastIndex = start;
+    const end = PLACEMARK_END.exec(buffer);
+    if (!end) {
       if (buffer.length - start > MAX_PLACEMARK_CHARS) {
         state.skipping = true;
-        return buffer.slice(buffer.length - END_TAG.length);
+        return buffer.slice(-TAG_TAIL);
       }
       return buffer.slice(start);
     }
-    onBlock(buffer.slice(start, end + END_TAG.length));
-    pos = end + END_TAG.length;
+    onBlock(buffer.slice(start, end.index + end[0].length));
+    pos = end.index + end[0].length;
   }
 }
 
@@ -145,18 +152,16 @@ interface ParseOptions {
 }
 
 export async function parseKmz(file: File, { onProgress, signal }: ParseOptions = {}): Promise<{ poles: ParsedPole[]; ignored: number }> {
-  const zip = await JSZip.loadAsync(file);
-  const entry = Object.values(zip.files).find((item) => !item.dir && item.name.toLowerCase().endsWith('.kml'));
-  if (!entry) throw new Error('El KMZ no contiene un archivo KML.');
+  if (signal?.aborted) throw new ImportCancelled();
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  if (signal?.aborted) throw new ImportCancelled();
+  const entries = Object.values(zip.files).filter((item) => !item.dir && item.name.toLowerCase().endsWith('.kml'));
+  if (!entries.length) throw new Error('El KMZ no contiene un archivo KML.');
   // JSZip no expone el tamaño descomprimido en su API pública; se usa solo para la barra de progreso.
-  const totalBytes = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
-
-  const decoder = new TextDecoder('utf-8');
-  const state: ExtractState = { skipping: false };
+  const totalBytes = entries.reduce((sum, entry) => sum + ((entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0), 0);
   const poles: ParsedPole[] = [];
   let placemarks = 0;
   let ignored = 0;
-  let buffer = '';
   let processedBytes = 0;
   let lastReport = 0;
 
@@ -173,7 +178,12 @@ export async function parseKmz(file: File, { onProgress, signal }: ParseOptions 
     poles.push(pole);
   };
 
-  await new Promise<void>((resolve, reject) => {
+  for (const entry of entries) {
+    if (signal?.aborted) throw new ImportCancelled();
+    const decoder = new TextDecoder('utf-8');
+    const state: ExtractState = { skipping: false };
+    let buffer = '';
+    await new Promise<void>((resolve, reject) => {
     // internalStream entrega el KML descomprimido en trozos, sin cargarlo entero en memoria.
     const stream = (entry as unknown as { internalStream: (type: 'uint8array') => any }).internalStream('uint8array');
     stream
@@ -198,9 +208,15 @@ export async function parseKmz(file: File, { onProgress, signal }: ParseOptions 
         }
       })
       .on('error', reject)
-      .on('end', () => resolve())
+      .on('end', () => {
+        try {
+          extractPlacemarks(buffer + decoder.decode(), handle, state);
+          resolve();
+        } catch (error) { reject(error); }
+      })
       .resume();
-  });
+    });
+  }
 
   onProgress?.({ processedBytes: totalBytes || processedBytes, totalBytes, poles: poles.length });
   if (poles.length === 0) throw new Error('No se encontraron puntos (Placemark con Point) válidos en el KMZ.');

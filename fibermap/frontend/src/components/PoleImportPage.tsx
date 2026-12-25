@@ -80,6 +80,8 @@ export default function PoleImportPage({ onImportCompleted, onOpenMap }: PoleImp
 
   const reset = () => {
     abortRef.current?.abort();
+    abortRef.current = null;
+    setParsing(false);
     setFileName(''); setAllPoles([]); setError(null); setStatus(null); setReadProgress(null); setImportProgress(null);
     if (inputRef.current) inputRef.current.value = '';
   };
@@ -96,6 +98,7 @@ export default function PoleImportPage({ onImportCompleted, onOpenMap }: PoleImp
     setParsing(true);
     try {
       const { poles, ignored } = await parseKmz(file, { signal: controller.signal, onProgress: setReadProgress });
+      if (controller.signal.aborted) return;
       setFileName(file.name);
       setAllPoles(poles);
       setStatus(`${poles.length.toLocaleString()} poste(s) leídos${ignored ? ` (${ignored.toLocaleString()} elementos que no son puntos se ignoraron)` : ''}. Elige qué zona importar.`);
@@ -104,9 +107,11 @@ export default function PoleImportPage({ onImportCompleted, onOpenMap }: PoleImp
         setError(parseError instanceof Error ? parseError.message : 'No se pudo leer el KMZ.');
       }
     } finally {
-      setParsing(false);
-      setReadProgress(null);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        setParsing(false);
+        setReadProgress(null);
+        abortRef.current = null;
+      }
     }
   };
 
