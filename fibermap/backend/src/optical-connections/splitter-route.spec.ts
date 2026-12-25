@@ -58,8 +58,12 @@ describe('primera etapa de sangrado con splitter', () => {
 
   it('rechaza una salida ocupada antes de escribir', async () => {
     const { service, tx } = setup();
-    tx.opticalConnection.findFirst.mockImplementation(async ({ where }) => where.sourceTermination?.entityType === 'SPLITTER_OUTPUT' ? { id: 'ocupada' } : null);
+    tx.opticalConnection.findFirst.mockImplementation(async ({ where }) => where.OR?.some((side: { targetTermination?: { entityType: string } }) => side.targetTermination?.entityType === 'SPLITTER_OUTPUT') ? { id: 'ocupada' } : null);
     await expect(service.createFiberSplitterRoute(dto)).rejects.toThrow('ya tiene un hilo conectado');
+    expect(tx.opticalConnection.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ OR: [
+      { sourceTermination: { entityType: 'SPLITTER_OUTPUT', entityId: 'out', boxId: 'manga' } },
+      { targetTermination: { entityType: 'SPLITTER_OUTPUT', entityId: 'out', boxId: 'manga' } },
+    ] }) }));
     expect(tx.opticalConnection.create).not.toHaveBeenCalled();
   });
 

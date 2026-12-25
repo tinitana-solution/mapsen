@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { Prisma } from '@prisma/client';
 
 // Todo puerto es de entrada y salida a la vez: une a lo sumo dos hilos, uno por cada lado (el que
 // llega y el que sigue). Vale igual para ODF, splitters, puertos de caja y mangas de paso/empalme.
@@ -115,7 +116,9 @@ export class ConnectionsTableService {
     // La tabla actual calcula su estado desde las conexiones registradas, por lo que no necesita
     // una segunda estrategia de mapeo.
     includeNormalMapping?: boolean,
+    transaction?: Prisma.TransactionClient,
   ): Promise<{ portsInUse: number; cables: ConnectionsTableCable[]; terminals: DeviceTerminal[]; fiberMappings: FiberContinuityMapping[] }> {
+    if (transaction) return new ConnectionsTableService(transaction as PrismaService).build(elementType, elementId, odfCapacity, includeNormalMapping);
     void includeNormalMapping;
     // Manga / NAP: las fusiones del Editor de Conexiones dicen a qué puerto llega cada hilo.
     const boxSide = elementType === 'ODF' ? null : await this.boxTerminals(elementId);
