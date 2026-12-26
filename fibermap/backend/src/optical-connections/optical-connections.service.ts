@@ -135,7 +135,7 @@ export class OpticalConnectionsService {
       const separator = dto.terminalKey.indexOf(':');
       const portType = dto.terminalKey.slice(0, separator);
       const portRef = dto.terminalKey.slice(separator + 1);
-      if (dto.deviceType === 'MANGA' && ((portType === 'SPLITTER_INPUT' && covered.role === 'START') ||
+      if (dto.deviceType !== 'ODF' && ((portType === 'SPLITTER_INPUT' && covered.role === 'START') ||
         (portType === 'SPLITTER_OUTPUT' && covered.role === 'END'))) {
         throw new BadRequestException('El hilo no llega por el lado seleccionado de la manga.');
       }
@@ -217,6 +217,12 @@ export class OpticalConnectionsService {
       const sheet = await this.connectionsTable.build(dto.deviceType as 'ODF' | 'MANGA' | 'NAP', dto.deviceId, isOdf ? (await tx.odf.findUnique({ where: { id: dto.deviceId }, select: { capacity: true } }))?.capacity : null, undefined, tx);
       const sheetKey = isOdf ? `ODF_PORT:${Number(portRef)}` : `${storedType}:${portId}`;
       const terminal = sheet.terminals.find((t) => t.key === sheetKey);
+      if (sheet.terminals.some((item) => item.fibers.some((linked) => linked.assigned && linked.fiberId === fiber.id))) {
+        throw new ConflictException('Este hilo ya tiene una asignación en el inspector de fibra.');
+      }
+      if (terminal?.fibers.some((linked) => linked.assigned)) {
+        throw new ConflictException('Este puerto está asignado a un hilo desde su inspector.');
+      }
       if (terminal?.splitter && sheet.terminals.some((other) => other.splitter?.id === terminal.splitter?.id &&
         other.key !== terminal.key && other.fibers.some((linked) => linked.fiberId === fiber.id))) {
         throw new BadRequestException('El hilo de entrada y el de salida del splitter deben ser distintos.');
@@ -252,6 +258,16 @@ export class OpticalConnectionsService {
       await this.syncBoxOccupancyForTypes([{ type: storedType, entityId: portId }], tx);
       return connection;
     }, { maxWait: 10_000, timeout: 20_000 });
+  }
+
+  private async assertPortsNotAssigned(boxId: string, ports: { type: string; id: string }[], db: Prisma.TransactionClient) {
+    const terms = await db.opticalTermination.findMany({ where: { boxId, OR: ports.map((port) => ({ entityType: port.type, entityId: port.id })) }, select: { id: true } });
+    if (!terms.length) return;
+    const ids = terms.map((term) => term.id);
+    const occupied = await db.fiberSegment.findFirst({ where: { status: 'ACTIVE', OR: [
+      { startTerminationId: { in: ids } }, { endTerminationId: { in: ids } },
+    ] } });
+    if (occupied) throw new ConflictException('Uno de los puertos está asignado a un hilo desde su inspector.');
   }
 
   private async syncBoxOccupancyForTypes(references: { type: string; entityId: string }[], db: Prisma.TransactionClient = this.prisma) {
@@ -332,6 +348,7 @@ export class OpticalConnectionsService {
       };
       await validatePort(dto.sourceType, dto.sourceId);
       await validatePort(dto.targetType, dto.targetId);
+      await this.assertPortsNotAssigned(box.id, [{ type: dto.sourceType, id: dto.sourceId }, { type: dto.targetType, id: dto.targetId }], tx);
       const source = await this.resolveTermination(dto.sourceType, dto.sourceId, dto.boxId, tx);
       const target = await this.resolveTermination(dto.targetType, dto.targetId, dto.boxId, tx);
 
@@ -451,6 +468,11 @@ export class OpticalConnectionsService {
         inputPort.splitterId !== outputPort.splitterId || inputPort.portType !== 'INPUT' || outputPort.portType !== 'OUTPUT') {
         throw new BadRequestException('La entrada y la salida seleccionadas no pertenecen al mismo splitter de esta manga.');
       }
+
+      await this.assertPortsNotAssigned(dto.deviceId, [
+        { type: 'SPLITTER_OUTPUT', id: outputPort.id },
+        ...(dto.sourceFiberId ? [{ type: 'SPLITTER_INPUT', id: inputPort.id }] : []),
+      ], tx);
 
       const [targetUsed, inputConnection, inputUsed, outputUsed] = await Promise.all([
         tx.opticalConnection.findFirst({ where: { deletedAt: null, OR: [
@@ -626,7 +648,7 @@ export class OpticalConnectionsService {
       if (!port || port.deletedAt || port.boxId !== boxId) throw new BadRequestException('El puerto de caja seleccionado no es válido');
     } else {
       const port = await this.prisma.splitterPort.findUnique({ where: { id: entityId }, include: { splitter: true } });
-      if (!port || port.splitter.deletedAt || port.splitter.boxId !== boxId) throw new BadRequestException('El puerto de splitter seleccionado no es válido');
+      if (!port || port.splitter.deletedAt || port.splitter.boxId !== boxId || port.portType !== (entityType === 'SPLITTER_INPUT' ? 'INPUT' : 'OUTPUT')) throw new BadRequestException('El puerto de splitter seleccionado no es válido');
     }
     const termination = await this.resolveTermination(entityType, entityId, boxId);
     return { terminationId: termination.id };

@@ -2,8 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { Prisma } from '@prisma/client';
 
-// Todo puerto es de entrada y salida a la vez: une a lo sumo dos hilos, uno por cada lado (el que
-// llega y el que sigue). Vale igual para ODF, splitters, puertos de caja y mangas de paso/empalme.
+// Los puertos de ODF y caja unen hasta dos hilos. Cada puerto de splitter admite uno.
 export const MAX_FIBERS_PER_PORT = 2;
 
 export interface ConnectionsTableFiber {
@@ -32,6 +31,8 @@ export interface DeviceTerminalFiber {
   color: string;
   // Enlace hilo → puerto hecho desde la tabla de conexiones (se puede quitar desde ahí).
   linkId?: string;
+  // Asignación realizada desde el inspector de hilo, no eliminable como fusión.
+  assigned?: boolean;
 }
 
 // Unión interna de una manga: hilo de entrada → hilo de salida, sin requerir un puerto físico.
@@ -184,18 +185,24 @@ export class ConnectionsTableService {
 
     // ODF: los enlaces hechos a mano (hilo → puerto) mandan; el resto de hilos llega por defecto al
     // puerto n según su orden en la hoja, si ese puerto no quedó tomado por un enlace.
+    const odfAssignments = await this.segmentAssignments({ odfId: elementId });
     const odfLinks = await this.prisma.opticalConnection.findMany({
       where: { deletedAt: null, sourceTermination: { entityType: 'FIBER', odfId: elementId }, targetTermination: { entityType: 'ODF_PORT' } },
       include: { sourceTermination: true, targetTermination: true },
     });
-    const odfPorts = odfLinks.length
-      ? await this.prisma.odfPort.findMany({ where: { id: { in: odfLinks.map((link) => link.targetTermination.entityId) } } })
+    const portIds = [...odfLinks.map((link) => link.targetTermination.entityId), ...odfAssignments.map((item) => item.termination.entityId)];
+    const odfPorts = portIds.length
+      ? await this.prisma.odfPort.findMany({ where: { id: { in: portIds } } })
       : [];
     const portNumberById = new Map(odfPorts.map((port) => [port.id, port.number]));
-    const explicitPort = new Map<string, { port: number; linkId: string }>();
+    const explicitPort = new Map<string, { port: number; linkId?: string; assigned?: boolean }>();
     for (const link of odfLinks) {
       const number = portNumberById.get(link.targetTermination.entityId);
       if (number) explicitPort.set(link.sourceTermination.entityId, { port: number, linkId: link.id });
+    }
+    for (const item of odfAssignments) {
+      const number = portNumberById.get(item.termination.entityId);
+      if (number && !explicitPort.has(item.fiber.id)) explicitPort.set(item.fiber.id, { port: number, assigned: true });
     }
     const explicitPerPort = new Map<number, number>();
     for (const value of explicitPort.values()) explicitPerPort.set(value.port, (explicitPerPort.get(value.port) ?? 0) + 1);
@@ -220,7 +227,7 @@ export class ConnectionsTableService {
           if (!port) continue;
           const terminal = terminals[port - 1];
           terminal.status = 'USED';
-          terminal.fibers.push({ fiberId: fiber.id, cableId: cable.cableId, cableCode: cable.code, number: fiber.number, color: fiber.color, linkId: explicit?.linkId });
+          terminal.fibers.push({ fiberId: fiber.id, cableId: cable.cableId, cableCode: cable.code, number: fiber.number, color: fiber.color, linkId: explicit?.linkId, assigned: explicit?.assigned });
           if (explicit?.linkId && !terminal.connectionIds.includes(explicit.linkId)) terminal.connectionIds.push(explicit.linkId);
         }
       }
@@ -322,6 +329,21 @@ export class ConnectionsTableService {
     return labels;
   }
 
+  // Las asignaciones del inspector también ocupan puertos aunque no sean fusiones.
+  private async segmentAssignments(scope: { boxId?: string; odfId?: string }) {
+    const terminations = await this.prisma.opticalTermination.findMany({ where: { ...scope, entityType: { in: ['BOX_PORT', 'ODF_PORT', 'SPLITTER_INPUT', 'SPLITTER_OUTPUT'] } } });
+    if (!terminations.length) return [];
+    const byId = new Map(terminations.map((item) => [item.id, item]));
+    const ids = [...byId.keys()];
+    const segments = await this.prisma.fiberSegment.findMany({ where: { status: 'ACTIVE', fiber: { deletedAt: null, cable: { cable: { deletedAt: null } } }, OR: [
+      { startTerminationId: { in: ids } }, { endTerminationId: { in: ids } },
+    ] }, include: { fiber: { include: { cable: { include: { cable: { select: { code: true } } } } } } } });
+    return segments.flatMap((segment) => [segment.startTerminationId, segment.endTerminationId].flatMap((id) => {
+      const termination = byId.get(id);
+      return termination ? [{ termination, fiber: segment.fiber }] : [];
+    }));
+  }
+
   // Puertos de una manga o caja NAP (entradas/salidas de sus splitters y puertos de la caja) con los
   // hilos que llegan a cada uno según las fusiones registradas en el Editor de Conexiones.
   private async boxTerminals(boxId: string) {
@@ -392,6 +414,13 @@ export class ConnectionsTableService {
       if (!links.includes(terminal.label)) links.push(terminal.label);
       linksByFiber.set(fiber.id, links);
     };
+    for (const item of await this.segmentAssignments({ boxId })) {
+      const terminal = byKey.get(`${item.termination.entityType}:${item.termination.entityId}`);
+      attach(terminal, item.fiber);
+      const linked = terminal?.fibers.find((fiber) => fiber.fiberId === item.fiber.id);
+      if (linked) linked.assigned = true;
+      if (terminal) terminal.status = 'USED';
+    }
     for (const connection of connections) {
       const isDirectFiberMapping =
         connection.sourceTermination.entityType === 'FIBER' &&

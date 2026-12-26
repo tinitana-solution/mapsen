@@ -21,7 +21,7 @@ interface DeviceTerminal {
   splitter?: { id: string; code: string; name: string | null; ratio: string };
   connectionIds: string[];
   // `linkId`: enlace hilo → puerto hecho desde esta tabla (se puede quitar con la ×).
-  fibers: Array<{ fiberId: string; cableId: string; cableCode: string; number: number; color: string; linkId?: string }>;
+  fibers: Array<{ fiberId: string; cableId: string; cableCode: string; number: number; color: string; linkId?: string; assigned?: boolean }>;
   peers: string[];
   // A qué otro dispositivo sigue el hilo de este puerto (y en qué puerto entra allá, si se registró).
   remote?: Array<{ deviceType: DeviceKind; deviceId: string; deviceName: string; fiberNumber: number; cableCode: string; portLabel: string | null }>;
@@ -125,7 +125,8 @@ function DeviceTable({ name, terminals, canEdit, picking, busy, onPickTerminal, 
               </tr>
               {group.items.map((terminal) => {
                 const capacity = terminal.key.startsWith('SPLITTER_') ? 1 : MAX_FIBERS_PER_PORT;
-                const full = terminal.fibers.length >= capacity;
+                const full = terminal.fibers.length >= capacity || terminal.fibers.some((fiber) => fiber.assigned)
+                  || (capacity === 1 && terminal.connectionIds.length > 0) || ['RESERVED', 'DAMAGED'].includes(terminal.status);
                 const pickable = canEdit && picking && !full;
                 return (
                 <tr
@@ -179,7 +180,7 @@ function DeviceTable({ name, terminals, canEdit, picking, busy, onPickTerminal, 
                         </span>
                         </Fragment>
                       ))}
-                      {terminal.fibers.length < MAX_FIBERS_PER_PORT && <span className="device-table-free device-table-side-free">⟷ lado libre</span>}
+                      {!full && <span className="device-table-free device-table-side-free">⟷ lado libre</span>}
                       </>
                     )}
                   </td>

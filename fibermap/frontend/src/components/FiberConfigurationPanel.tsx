@@ -67,33 +67,46 @@ export default function FiberConfigurationPanel({ cableId, fiber, onClose, onSav
   const save = async () => {
     setSaving(true); setError(null);
     try {
-      const response = await apiFetch(`/fibers/${fiber.id}/configuration`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          label: label.trim() || undefined,
-          status,
-          attenuationDbPerKm: attenuation === '' ? undefined : Number(attenuation),
-          description: description.trim() || undefined,
-        }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.message ?? 'No se pudo guardar la configuración.');
-
-      if (sourceId || targetId) {
-        if (!sourceId || !targetId) throw new Error('Selecciona tanto el terminal de salida como el de llegada.');
-        const source = sourceOptions.find((option) => option.entityId === sourceId);
-        const target = targetOptions.find((option) => option.entityId === targetId);
-        if (!source || !target) throw new Error('Los terminales seleccionados ya no están disponibles.');
+      if ((sourceId && !targetId) || (!sourceId && targetId)) throw new Error('Selecciona tanto el terminal de salida como el de llegada.');
+      if (sourceId && (!sourceOptions.some((option) => option.entityId === sourceId) || !targetOptions.some((option) => option.entityId === targetId))) throw new Error('Los terminales seleccionados ya no están disponibles.');
+      const configuration = {
+        label: label.trim() || undefined,
+        status,
+        attenuationDbPerKm: attenuation === '' ? undefined : Number(attenuation),
+        description: description.trim() || undefined,
+      };
+      if (sourceId && targetId) {
+        const source = sourceOptions.find((option) => option.entityId === sourceId)!;
+        const target = targetOptions.find((option) => option.entityId === targetId)!;
         const assignment = await apiFetch(`/fibers/${fiber.id}/terminations`, {
-          method: 'PUT', body: JSON.stringify({ source, target }),
+          method: 'PUT', body: JSON.stringify({ source, target, configuration }),
         });
         const assignmentBody = await assignment.json().catch(() => ({}));
         if (!assignment.ok) throw new Error(assignmentBody.message ?? 'No se pudo asignar el hilo a los terminales.');
+      } else {
+        const response = await apiFetch(`/fibers/${fiber.id}/configuration`, {
+          method: 'PATCH', body: JSON.stringify(configuration),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message ?? 'No se pudo guardar la configuración.');
       }
       onSaved();
       onClose();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'No se pudo guardar el hilo.');
+    } finally { setSaving(false); }
+  };
+
+  const removeAssignment = async () => {
+    setSaving(true); setError(null);
+    try {
+      const response = await apiFetch(`/fibers/${fiber.id}/terminations`, { method: 'DELETE' });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.message ?? 'No se pudo quitar la asignación.');
+      onSaved();
+      onClose();
+    } catch (removeError) {
+      setError(removeError instanceof Error ? removeError.message : 'No se pudo quitar la asignación.');
     } finally { setSaving(false); }
   };
 
@@ -108,11 +121,12 @@ export default function FiberConfigurationPanel({ cableId, fiber, onClose, onSav
       </div>
       <div className="fiber-assignment">
         <strong>Asignación en intercepciones</strong>
-        <p>Selecciona el puerto por el que sale y el puerto al que llega este hilo. Puede ser un puerto NAP, manga o splitter.</p>
+        <p>Selecciona el puerto por el que sale y el puerto al que llega este hilo. Puede ser un puerto NAP, manga, ODF o splitter. Al asignar ambos extremos, el hilo queda en uso.</p>
         <div className="fiber-config-fields">
           <label>Salida / origen<select value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={sourceOptions.length === 0}><option value="">{sourceOptions.length ? 'Seleccionar terminal...' : 'Este cable no tiene el inicio registrado en un ODF, manga o caja NAP'}</option>{sourceOptions.map((option) => <option key={option.entityId} value={option.entityId}>{option.label} — {option.status}</option>)}</select></label>
           <label>Llegada / destino<select value={targetId} onChange={(event) => setTargetId(event.target.value)} disabled={targetOptions.length === 0}><option value="">{targetOptions.length ? 'Seleccionar terminal...' : 'Este cable no tiene el final registrado en un ODF, manga o caja NAP'}</option>{targetOptions.map((option) => <option key={option.entityId} value={option.entityId}>{option.label} — {option.status}</option>)}</select></label>
         </div>
+        {fiber.connections.length > 0 && <button type="button" className="btn-secondary" disabled={saving} onClick={removeAssignment}>Quitar asignación de terminales</button>}
       </div>
       {error && <DismissibleAlert className="cable-inspector-error" onClose={() => setError(null)}>{error}</DismissibleAlert>}
       <div className="fiber-config-actions"><button type="button" className="btn-secondary" onClick={onClose}>Cancelar</button><button type="button" className="btn-primary" onClick={save} disabled={saving}><Save size={15} /> {saving ? 'Guardando...' : 'Guardar hilo'}</button></div>

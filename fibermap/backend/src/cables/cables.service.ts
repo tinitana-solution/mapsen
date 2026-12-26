@@ -449,7 +449,7 @@ export class CablesService {
             fibers: {
               where: { deletedAt: null },
               orderBy: { number: 'asc' },
-              include: { segments: true },
+              include: { segments: { where: { status: 'ACTIVE' } } },
             },
           },
         },

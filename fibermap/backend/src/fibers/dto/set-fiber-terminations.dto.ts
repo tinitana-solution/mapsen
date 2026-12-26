@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsNotEmpty, IsString, ValidateNested } from 'class-validator';
+import { UpdateFiberConfigurationDto } from './update-fiber-configuration.dto.js';
+import { IsDefined, IsIn, IsNotEmpty, IsOptional, IsString, ValidateNested } from 'class-validator';
 
 // ODF_PORT se agregó para que un hilo también pueda terminar en un ODF: una fibra puede
 // empezar en un ODF, una manga o una caja NAP (ver network-rules), no solo en manga/NAP.
@@ -14,6 +15,7 @@ export class FiberTerminalDto {
 }
 
 export class SetFiberTerminationsDto {
-  @ValidateNested() @Type(() => FiberTerminalDto) source!: FiberTerminalDto;
-  @ValidateNested() @Type(() => FiberTerminalDto) target!: FiberTerminalDto;
+  @IsDefined() @ValidateNested() @Type(() => FiberTerminalDto) source!: FiberTerminalDto;
+  @IsDefined() @ValidateNested() @Type(() => FiberTerminalDto) target!: FiberTerminalDto;
+  @IsOptional() @ValidateNested() @Type(() => UpdateFiberConfigurationDto) configuration?: UpdateFiberConfigurationDto;
 }

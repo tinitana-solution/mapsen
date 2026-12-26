@@ -8,7 +8,7 @@ describe('transacciones de conexiones por puerto', () => {
       box: { findUnique: vi.fn().mockResolvedValue({ id: 'mg', type: 'MANGA' }), update: vi.fn().mockResolvedValue({}) },
       boxPort: { findUnique: vi.fn().mockResolvedValue({ id: 'p', boxId: 'mg' }), update: vi.fn().mockResolvedValue({}), findMany: vi.fn().mockResolvedValue([{ boxId: 'mg' }]), count: vi.fn().mockResolvedValue(1) },
       splitterPort: { findUnique: vi.fn().mockResolvedValue({ id: 'out', portType: 'OUTPUT', splitter: { boxId: 'mg' } }), update: vi.fn().mockResolvedValue({}) },
-      opticalTermination: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockImplementation(async ({ data }) => ({ id: data.entityId })) },
+      opticalTermination: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockImplementation(async ({ data }) => ({ id: data.entityId })) },
       opticalConnection: { create: vi.fn().mockResolvedValue({ id: 'link' }) },
     };
     const prisma = { $transaction: vi.fn().mockImplementation(async (fn) => fn(tx)) };

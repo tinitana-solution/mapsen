@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { UpdateFiberConfigurationDto } from './dto/update-fiber-configuration.dto.js';
 import { SetFiberTerminationsDto, type FiberTerminalDto } from './dto/set-fiber-terminations.dto.js';
@@ -67,8 +68,8 @@ export class FibersService {
     const cable = await this.prisma.cable.findUnique({ where: { id: cableId } });
     if (!cable || cable.deletedAt) throw new NotFoundException('Cable no encontrado');
     return {
-      source: cable.startNodeId ? await this.terminalsForDevice(cable.startNodeType, cable.startNodeId) : [],
-      target: cable.endNodeId ? await this.terminalsForDevice(cable.endNodeType, cable.endNodeId) : [],
+      source: cable.startNodeId ? (await this.terminalsForDevice(cable.startNodeType, cable.startNodeId)).filter((option) => option.type !== 'SPLITTER_INPUT') : [],
+      target: cable.endNodeId ? (await this.terminalsForDevice(cable.endNodeType, cable.endNodeId)).filter((option) => option.type !== 'SPLITTER_OUTPUT') : [],
     };
   }
 
@@ -88,21 +89,27 @@ export class FibersService {
       })));
   }
 
-  private async resolveTerminal(terminal: FiberTerminalDto) {
+  private async resolveTerminal(terminal: FiberTerminalDto, nodeType: string, db: Prisma.TransactionClient) {
+    if ((terminal.type === 'ODF_PORT') !== (nodeType === 'ODF')) throw new BadRequestException('El tipo de puerto no corresponde al dispositivo del cable');
+    const device = nodeType === 'ODF' ? await db.odf.findUnique({ where: { id: terminal.boxId } }) : await db.box.findUnique({ where: { id: terminal.boxId } });
+    if (!device || device.deletedAt || (nodeType !== 'ODF' && 'type' in device && device.type !== nodeType)) throw new BadRequestException('El dispositivo del cable no está disponible');
     if (!TERMINATION_TYPES.includes(terminal.type)) throw new BadRequestException('Tipo de terminal no permitido');
     if (terminal.type === 'ODF_PORT') {
-      const port = await this.prisma.odfPort.findUnique({ where: { id: terminal.entityId } });
+      const port = await db.odfPort.findUnique({ where: { id: terminal.entityId } });
       if (!port || port.odfId !== terminal.boxId) throw new BadRequestException('El puerto de ODF seleccionado no es válido');
+      if (port.status === 'RESERVED' || port.status === 'DAMAGED') throw new BadRequestException('El puerto de ODF no está disponible');
     } else if (terminal.type === 'BOX_PORT') {
-      const port = await this.prisma.boxPort.findUnique({ where: { id: terminal.entityId } });
+      const port = await db.boxPort.findUnique({ where: { id: terminal.entityId } });
       if (!port || port.deletedAt || port.boxId !== terminal.boxId) throw new BadRequestException('El puerto de caja seleccionado no es válido');
+      if (port.status === 'RESERVED' || port.status === 'DAMAGED') throw new BadRequestException('El puerto de caja no está disponible');
     } else {
-      const port = await this.prisma.splitterPort.findUnique({ where: { id: terminal.entityId }, include: { splitter: true } });
-      if (!port || port.splitter.deletedAt || port.splitter.boxId !== terminal.boxId) throw new BadRequestException('El puerto de splitter seleccionado no es válido');
+      const port = await db.splitterPort.findUnique({ where: { id: terminal.entityId }, include: { splitter: true } });
+      if (!port || port.splitter.deletedAt || port.splitter.boxId !== terminal.boxId || port.portType !== (terminal.type === 'SPLITTER_INPUT' ? 'INPUT' : 'OUTPUT')) throw new BadRequestException('El puerto de splitter seleccionado no es válido');
+      if (port.status === 'RESERVED' || port.status === 'DAMAGED') throw new BadRequestException('El puerto de splitter no está disponible');
     }
-    const existing = await this.prisma.opticalTermination.findFirst({ where: { entityType: terminal.type, entityId: terminal.entityId } });
+    const existing = await db.opticalTermination.findFirst({ where: { entityType: terminal.type, entityId: terminal.entityId, ...(terminal.type === 'ODF_PORT' ? { odfId: terminal.boxId } : { boxId: terminal.boxId }) } });
     if (existing) return existing;
-    return this.prisma.opticalTermination.create({
+    return db.opticalTermination.create({
       data: {
         type: terminal.type,
         entityType: terminal.type,
@@ -118,28 +125,72 @@ export class FibersService {
     return this.prisma.fiber.update({ where: { id }, data: { label: dto.label, status: dto.status, attenuationDbPerKm: dto.attenuationDbPerKm, description: dto.description, version: { increment: 1 } } });
   }
 
-  async setTerminations(id: string, dto: SetFiberTerminationsDto) {
-    const fiber = await this.fiberOrFail(id);
-    const cable = await this.prisma.cable.findUnique({ where: { id: fiber.cableId } });
-    if (!cable || cable.deletedAt) throw new NotFoundException('Cable no encontrado');
-    if (cable.startNodeId !== dto.source.boxId || !TERMINABLE_NODE_TYPES.includes(cable.startNodeType ?? '')) throw new BadRequestException('El hilo debe salir por un puerto del nodo inicial del cable (ODF, manga o caja NAP)');
-    if (cable.endNodeId !== dto.target.boxId || !TERMINABLE_NODE_TYPES.includes(cable.endNodeType ?? '')) throw new BadRequestException('El hilo debe llegar por un puerto del nodo final del cable (ODF, manga o caja NAP)');
-
-    const [source, target] = await Promise.all([this.resolveTerminal(dto.source), this.resolveTerminal(dto.target)]);
-    if (source.id === target.id) throw new BadRequestException('El origen y el destino del hilo deben ser distintos');
-    const occupied = await this.prisma.fiberSegment.findFirst({
-      where: { fiberId: { not: id }, status: 'ACTIVE', OR: [{ startTerminationId: { in: [source.id, target.id] } }, { endTerminationId: { in: [source.id, target.id] } }] },
-      include: { fiber: { select: { number: true } } },
-    });
-    if (occupied) throw new BadRequestException(`El terminal seleccionado ya está asignado al hilo ${occupied.fiber.number} de otro cable`);
-
+  async removeTerminations(id: string) {
     return this.prisma.$transaction(async (tx) => {
-      const segment = await tx.fiberSegment.findFirst({ where: { fiberId: id }, orderBy: { createdAt: 'asc' } });
+      const fiber = await tx.fiber.findUnique({ where: { id } });
+      if (!fiber || fiber.deletedAt) throw new NotFoundException('Hilo de fibra no encontrado');
+      const cable = await tx.cable.findUnique({ where: { id: fiber.cableId } });
+      if (!cable || cable.deletedAt) throw new NotFoundException('Cable no encontrado');
+      const deviceIds = [cable.startNodeId, cable.endNodeId].filter((value): value is string => Boolean(value));
+      for (const deviceId of [...new Set(deviceIds)].sort()) {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${deviceId}, 0))::text`;
+      }
+      const active = await tx.fiberSegment.findMany({ where: { fiberId: id, status: 'ACTIVE' } });
+      if (active.length > 1) throw new BadRequestException('El hilo tiene varios segmentos activos. Revisa su trazado antes de quitar la asignación.');
+      if (active.length) await tx.fiberSegment.update({ where: { id: active[0].id }, data: { status: 'REMOVED' } });
+      return { removed: active.length > 0 };
+    }, { maxWait: 10_000, timeout: 20_000 });
+  }
+
+  async setTerminations(id: string, dto: SetFiberTerminationsDto) {
+    if (dto.source.type === 'SPLITTER_INPUT' || dto.target.type === 'SPLITTER_OUTPUT') {
+      throw new BadRequestException('El cable sale de una salida de splitter y llega a una entrada de splitter.');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      // Todas las operaciones de conexiones usan el mismo bloqueo por dispositivo.
+      for (const deviceId of [...new Set([dto.source.boxId, dto.target.boxId])].sort()) {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${deviceId}, 0))::text`;
+      }
+      const fiber = await tx.fiber.findUnique({ where: { id } });
+      if (!fiber || fiber.deletedAt) throw new NotFoundException('Hilo de fibra no encontrado');
+      const cable = await tx.cable.findUnique({ where: { id: fiber.cableId } });
+      if (!cable || cable.deletedAt) throw new NotFoundException('Cable no encontrado');
+      if (cable.startNodeId !== dto.source.boxId || !TERMINABLE_NODE_TYPES.includes(cable.startNodeType ?? '')) throw new BadRequestException('El hilo debe salir por un puerto del nodo inicial del cable (ODF, manga o caja NAP)');
+      if (cable.endNodeId !== dto.target.boxId || !TERMINABLE_NODE_TYPES.includes(cable.endNodeType ?? '')) throw new BadRequestException('El hilo debe llegar por un puerto del nodo final del cable (ODF, manga o caja NAP)');
+      const source = await this.resolveTerminal(dto.source, cable.startNodeType!, tx);
+      const target = await this.resolveTerminal(dto.target, cable.endNodeType!, tx);
+      if (source.id === target.id) throw new BadRequestException('El origen y el destino del hilo deben ser distintos');
+      // Pueden existir terminaciones antiguas duplicadas para un mismo puerto.
+      const matches = await tx.opticalTermination.findMany({ where: { OR: [dto.source, dto.target].map((terminal) => ({
+        entityType: terminal.type, entityId: terminal.entityId, ...(terminal.type === 'ODF_PORT' ? { odfId: terminal.boxId } : { boxId: terminal.boxId }),
+      })) }, select: { id: true } });
+      const ids = matches.map((item) => item.id);
+      const occupied = await tx.fiberSegment.findFirst({
+        where: { fiberId: { not: id }, status: 'ACTIVE', OR: [{ startTerminationId: { in: ids } }, { endTerminationId: { in: ids } }] },
+        include: { fiber: { select: { number: true } } },
+      });
+      if (occupied) throw new BadRequestException(`El terminal seleccionado ya está asignado al hilo ${occupied.fiber.number} de otro cable`);
+      const connection = await tx.opticalConnection.findFirst({ where: { deletedAt: null, OR: [
+        { sourceTerminationId: { in: ids } }, { targetTerminationId: { in: ids } },
+        ...[dto.source, dto.target].flatMap((terminal) => {
+          const scope = terminal.type === 'ODF_PORT' ? { odfId: terminal.boxId } : { boxId: terminal.boxId };
+          return [
+            { sourceTermination: scope, sourceFiberId: id }, { sourceTermination: scope, targetFiberId: id },
+            { targetTermination: scope, sourceFiberId: id }, { targetTermination: scope, targetFiberId: id },
+            { sourceTermination: { ...scope, entityType: 'FIBER', entityId: id } },
+            { targetTermination: { ...scope, entityType: 'FIBER', entityId: id } },
+          ];
+        }),
+      ] } });
+      if (connection) throw new BadRequestException('El terminal seleccionado ya tiene una conexión. Revísala en la tabla del dispositivo.');
+      const active = await tx.fiberSegment.findMany({ where: { fiberId: id, status: 'ACTIVE' }, orderBy: { createdAt: 'asc' } });
+      if (active.length > 1) throw new BadRequestException('El hilo tiene varios segmentos activos. Revisa su trazado antes de cambiar la asignación.');
+      const segment = active[0] ?? await tx.fiberSegment.findFirst({ where: { fiberId: id, status: 'REMOVED' }, orderBy: { createdAt: 'asc' } });
       const saved = segment
         ? await tx.fiberSegment.update({ where: { id: segment.id }, data: { startTerminationId: source.id, endTerminationId: target.id, status: 'ACTIVE' } })
         : await tx.fiberSegment.create({ data: { fiberId: id, startTerminationId: source.id, endTerminationId: target.id, status: 'ACTIVE' } });
-      await tx.fiber.update({ where: { id }, data: { status: 'USED', version: { increment: 1 } } });
+      await tx.fiber.update({ where: { id }, data: { ...dto.configuration, status: 'USED', version: { increment: 1 } } });
       return saved;
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
   }
 }

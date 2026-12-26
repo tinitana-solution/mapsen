@@ -11,6 +11,7 @@ function setup() {
     fiber: { findUnique: vi.fn().mockImplementation(async ({ where }) => ({ id: where.id, cableId: where.id + '-cable', number: 1, deletedAt: null })) },
     cableConnection: { findFirst: vi.fn().mockResolvedValue({ id: 'trayecto' }) },
     opticalTermination: {
+      findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockImplementation(async ({ data }) => ({ ...data, id: data.entityType + '-' + data.entityId })),
     },

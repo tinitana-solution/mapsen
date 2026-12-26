@@ -9,7 +9,9 @@ export type DeviceKind = 'ODF' | 'MANGA' | 'NAP';
 export interface SheetTerminal {
   key: string;
   label: string;
-  fibers: Array<{ fiberId: string; cableId: string; cableCode: string; number: number; color: string; linkId?: string }>;
+  status?: string;
+  connectionIds?: string[];
+  fibers: Array<{ fiberId: string; cableId: string; cableCode: string; number: number; color: string; linkId?: string; assigned?: boolean }>;
 }
 
 export interface SheetCable {
@@ -36,11 +38,13 @@ interface RemoteTerminal {
   key: string;
   label: string;
   group: string;
-  fibers: Array<{ fiberId: string; cableCode: string; number: number; linkId?: string }>;
+  status?: string;
+  connectionIds?: string[];
+  fibers: Array<{ fiberId: string; cableCode: string; number: number; linkId?: string; assigned?: boolean }>;
 }
 
-// Todo puerto es de entrada y salida: une hasta dos hilos, uno por cada lado.
-const MAX_FIBERS_PER_PORT = 2;
+// Los puertos de splitter tienen un solo hilo; los puertos de empalme unen hasta dos.
+const capacityFor = (key: string) => key.startsWith('SPLITTER_') ? 1 : 2;
 
 // Conecta un puerto de este dispositivo con un dispositivo vecino (NAP, manga u ODF) al que llega una
 // de sus fibras: se elige el dispositivo, el hilo que lleva la señal y, si se quiere, el puerto donde
@@ -48,7 +52,9 @@ const MAX_FIBERS_PER_PORT = 2;
 // el lado libre del puerto con un hilo nuevo. Se guarda como enlaces hilo → puerto (aquí y allá).
 export default function ConnectDeviceModal({ deviceKind, deviceId, deviceName, terminal, cables, onClose, onConnected }: ConnectDeviceModalProps) {
   const titleId = useId();
-  const portFull = terminal.fibers.length >= MAX_FIBERS_PER_PORT;
+  const portFull = terminal.fibers.length >= capacityFor(terminal.key) || terminal.fibers.some((fiber) => fiber.assigned)
+    || (capacityFor(terminal.key) === 1 && (terminal.connectionIds?.length ?? 0) > 0)
+    || ['RESERVED', 'DAMAGED'].includes(terminal.status ?? '');
   const [targetId, setTargetId] = useState('');
   const [fiberId, setFiberId] = useState('');
   const [targetPort, setTargetPort] = useState('');
@@ -117,11 +123,15 @@ export default function ConnectDeviceModal({ deviceKind, deviceId, deviceName, t
 
   // Un puerto de allá está lleno si ya une dos hilos distintos del elegido.
   const othersOn = (port: RemoteTerminal) => port.fibers.filter((f) => f.fiberId !== fiberId);
-  const portTaken = (port: RemoteTerminal) => othersOn(port).length >= MAX_FIBERS_PER_PORT;
+  const portTaken = (port: RemoteTerminal) => !port.fibers.some((fiber) => fiber.fiberId === fiberId) && (
+    othersOn(port).some((fiber) => fiber.assigned) || othersOn(port).length >= capacityFor(port.key)
+    || (capacityFor(port.key) === 1 && (port.connectionIds?.length ?? 0) > 0)
+    || ['RESERVED', 'DAMAGED'].includes(port.status ?? '')
+  );
   const portText = (port: RemoteTerminal) => {
     if (port.fibers.some((f) => f.fiberId === fiberId)) return `${port.label} (ya tiene este hilo)`;
     const others = othersOn(port);
-    if (others.length === 0) return `${port.label} — libre`;
+    if (others.length === 0) return portTaken(port) ? `${port.label} — no disponible` : `${port.label} — libre`;
     const list = others.map((f) => `${f.cableCode} hilo ${f.number}`).join(' y ');
     return portTaken(port) ? `${port.label} — lleno: ${list}` : `${port.label} — un lado libre (tiene ${list})`;
   };
@@ -176,7 +186,7 @@ export default function ConnectDeviceModal({ deviceKind, deviceId, deviceName, t
           {targets.length === 0 ? (
             <p className="odf-table-empty">
               {portFull
-                ? 'Este puerto ya une dos hilos y ninguno llega a un dispositivo vecino. Quita uno para usar ese lado.'
+                ? 'Este puerto está ocupado y ninguno de sus hilos llega a un dispositivo vecino. Quita la conexión para usarlo.'
                 : 'Ninguna fibra de este dispositivo llega a otro dispositivo. Traza una fibra en el mapa que pase por los dos.'}
             </p>
           ) : (

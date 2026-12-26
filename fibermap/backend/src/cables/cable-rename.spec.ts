@@ -29,6 +29,7 @@ function setup() {
     box: { findUnique: vi.fn().mockResolvedValue({ type: 'NAP' }) },
     splitter: { findMany: vi.fn().mockResolvedValue([]) },
     boxPort: { findMany: vi.fn().mockResolvedValue([{ id: 'puerto', number: 1, type: 'DROP' }]) },
+    opticalTermination: { findMany: vi.fn().mockResolvedValue([]) },
     opticalConnection: {
       findMany: vi.fn(async ({ where }) => where.sourceTermination.boxId ? [{
         id: 'enlace',

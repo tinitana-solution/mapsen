@@ -43,6 +43,7 @@ describe('empalmes directos de mangas', () => {
       box: { findUnique: vi.fn().mockResolvedValue({ type: 'MANGA', mangaType: 'DISTRIBUCION_NORMAL', capacity: 0 }) },
       splitter: { findMany: vi.fn().mockResolvedValue([]) },
       boxPort: { findMany: vi.fn().mockResolvedValue([]) },
+      opticalTermination: { findMany: vi.fn().mockResolvedValue([]) },
       opticalConnection: { findMany: vi.fn().mockResolvedValue([{ id: 's', sourceTermination: { entityType: 'FIBER', entityId: 'a' }, targetTermination: { entityType: 'FIBER', entityId: 'b' }, sourceFiberId: 'a', targetFiberId: 'b' }]) },
     };
     const table = new ConnectionsTableService(prisma as never);

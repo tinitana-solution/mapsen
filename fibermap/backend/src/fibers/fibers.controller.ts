@@ -1,4 +1,4 @@
-import { Controller, Get, Body, Patch, Param, Put } from '@nestjs/common';
+import { Controller, Get, Body, Patch, Param, Put, Delete } from '@nestjs/common';
 import { FibersService } from './fibers.service.js';
 import { UpdateFiberConfigurationDto } from './dto/update-fiber-configuration.dto.js';
 import { SetFiberTerminationsDto } from './dto/set-fiber-terminations.dto.js';
@@ -20,6 +20,11 @@ export class FibersController {
   @Patch(':id/configuration')
   configure(@Param('id') id: string, @Body() dto: UpdateFiberConfigurationDto) {
     return this.fibersService.configure(id, dto);
+  }
+
+  @Delete(':id/terminations')
+  removeTerminations(@Param('id') id: string) {
+    return this.fibersService.removeTerminations(id);
   }
 
   @Put(':id/terminations')
