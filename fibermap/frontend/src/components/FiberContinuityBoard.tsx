@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Cable, GitFork } from 'lucide-react';
 import { fiberColorHex, fiberColorLabel, textOnColor } from '../lib/fiberColors';
+import { fiberSideUnavailable } from '../lib/fusionAvailability';
 import {
   splitterFiguresFor, splitterLinesFor, splitterLinkId, splitterPath, splitterPortLabel, splitterSelection,
   type DiagramPoint as Point,
@@ -289,7 +290,7 @@ export default function FiberContinuityBoard({ canEdit, cables, terminals, direc
             const directMapping = directMappings.find((mapping) => side === 'IN' ? mapping.inputFiberId === fiber.id : mapping.outputFiberId === fiber.id);
             // La misma fibra se puede usar una vez como Entrada y otra como Salida. El bloqueo se
             // calcula por lado, no solo por id de hilo.
-            const linked = Boolean(fiber.links?.length) || (side === 'IN' ? mappedInputFiberIds.has(fiber.id) : mappedOutputFiberIds.has(fiber.id));
+            const linked = fiberSideUnavailable(fiber, side, onOpenFusion ? cable.role : '', directMappings, terminals);
             const active = selected?.fiber.id === fiber.id && selected.side === side;
             const route = splitterByFiber.get(pointKey(side, fiber.id));
             const highlighted = route ? focus?.keys.has(route.portKey) : showDirect && directMapping?.id === highlightedConnectionId;

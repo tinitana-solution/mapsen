@@ -150,9 +150,13 @@ class TraceContext {
 
   // Hilos que siguen a `fiberId` dentro del dispositivo: los otros hilos de su puerto, los de los
   // puertos fusionados con él y, en un splitter, los del lado repartido (o el común).
-  private partners(device: Device, fiberId: string) {
+  private partners(device: Device, fiberId: string, direction?: Direction) {
     const { terminals } = device.sheet;
-    const terminal = terminals.find((t) => t.fibers.some((f) => f.fiberId === fiberId));
+    const matching = terminals.filter((t) => t.fibers.some((f) => f.fiberId === fiberId));
+    const cableId = matching[0]?.fibers.find((f) => f.fiberId === fiberId)?.cableId;
+    const isPass = device.kind === 'MANGA' && device.sheet.cables.find((cable) => cable.cableId === cableId)?.role === 'PASS';
+    const wanted = direction === 1 ? 'SPLITTER_INPUT:' : 'SPLITTER_OUTPUT:';
+    const terminal = (isPass && direction ? matching.find((item) => item.key.startsWith(wanted)) : undefined) ?? matching[0];
     if (!terminal) return { terminal: null, partners: [] as Array<{ fiberId: string; terminal: DeviceTerminal; how: 'splice' | 'splitter' }> };
     const related = new Set<DeviceTerminal>([terminal]);
     for (const peer of terminal.peers) {
@@ -223,7 +227,7 @@ class TraceContext {
         if (!next) continue;
         const nextDevice = await this.device(next.elementType as DeviceKind, next.elementId);
         if (!nextDevice || !visit(`arrival:${fiber.id}@${next.elementType}:${next.elementId}:${offset}`)) continue;
-        const { terminal } = this.partners(nextDevice, fiber.id);
+        const { terminal } = this.partners(nextDevice, fiber.id, offset);
         const step = addStep(parent, 'cable', nextDevice, fiber, terminal?.label ?? null);
         await arrive(fiber, nextDevice, step.id, offset);
       }
@@ -256,7 +260,7 @@ class TraceContext {
         await crossMapping(mapping, device, parent, direction);
         return;
       }
-      const { terminal, partners } = this.partners(device, fiber.id);
+      const { terminal, partners } = this.partners(device, fiber.id, direction);
       if (!terminal) {
         if (direction && !mappings.some((item) => item[to] === fiber.id)) await travel(fiber, device, parent, direction);
         return;
@@ -278,8 +282,16 @@ class TraceContext {
     const input = origin.sheet.fiberMappings.find((mapping) => mapping.inputFiberId === start.id);
     const output = origin.sheet.fiberMappings.find((mapping) => mapping.outputFiberId === start.id);
     if (!input && !output) {
-      await travel(start, origin, first.id, splitterPassDirection(origin, start, terminal));
-      await arrive(start, origin, first.id);
+      const splitterSides = origin.sheet.terminals.filter((item) => item.fibers.some((fiber) => fiber.fiberId === start.id) &&
+        (item.key.startsWith('SPLITTER_INPUT:') || item.key.startsWith('SPLITTER_OUTPUT:')));
+      if (splitterSides.length > 1 && splitterPassDirection(origin, start, splitterSides[0])) {
+        await travel(start, origin, first.id);
+        await arrive(start, origin, first.id, 1);
+        await arrive(start, origin, first.id, -1);
+      } else {
+        await travel(start, origin, first.id, splitterPassDirection(origin, start, terminal));
+        await arrive(start, origin, first.id);
+      }
     }
     if (input) {
       await travel(start, origin, first.id, -1);

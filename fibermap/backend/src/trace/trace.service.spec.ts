@@ -160,6 +160,36 @@ describe('cambio de hilo en un cable que pasa por la manga', () => {
 });
 
 describe('derivación de un hilo en una fibra de paso', () => {
+  it('elige el splitter correspondiente al lado por el que llega un mismo hilo', async () => {
+    const originalF1 = stops['F-1'];
+    const originalF5 = stops['F-5'];
+    const originalManga = sheets.manga;
+    const originalNap = sheets.napB;
+    try {
+      stops['F-1'] = [...originalF1, { elementType: 'NAP', elementId: 'napB', sequence: 2, fiberFrom: 1, fiberTo: 12 }];
+      stops['F-5'] = [...originalF5].reverse().map((stop, index) => ({ ...stop, sequence: index }));
+      sheets.manga = [
+        terminal('SPLITTER_INPUT:a-in', 'A entrada', ['f1-1'], 'SPL-A'),
+        terminal('SPLITTER_OUTPUT:a-out', 'A salida', ['f1-2'], 'SPL-A'),
+        terminal('SPLITTER_INPUT:b-in', 'B entrada', ['f5-1'], 'SPL-B'),
+        terminal('SPLITTER_OUTPUT:b-out', 'B salida', ['f1-1'], 'SPL-B'),
+      ];
+      sheets.napB = [];
+      const service = new TraceService(prisma as any, table as any);
+      const forward = await service.traceDevice('odf', 'odf', 'f1-1');
+      expect(forward.fibers[0].steps.filter((step) => step.how === 'splitter').map((step) => step.fiberId)).toEqual(['f1-2']);
+      const reverse = await service.traceDevice('box', 'napB', 'f1-1');
+      expect(reverse.fibers[0].steps.filter((step) => step.how === 'splitter').map((step) => step.fiberId)).toEqual(['f5-1']);
+      const origin = await service.traceDevice('box', 'manga', 'f1-1');
+      expect(origin.fibers[0].steps.filter((step) => step.how === 'splitter').map((step) => step.fiberId).sort()).toEqual(['f1-2', 'f5-1']);
+    } finally {
+      stops['F-1'] = originalF1;
+      stops['F-5'] = originalF5;
+      sheets.manga = originalManga;
+      sheets.napB = originalNap;
+    }
+  });
+
   it('desde la manga conserva un empalme directo y la derivación en el lado opuesto', async () => {
     const originalStops = stops['F-1'];
     const originalManga = sheets.manga;

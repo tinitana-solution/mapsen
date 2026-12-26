@@ -30,7 +30,8 @@ describe('consistencia de empalmes directos y splitter', () => {
   it('rechaza una entrada que alimenta un splitter', async () => {
     const { tx, service } = setup();
     tx.opticalConnection.findFirst.mockImplementation(async ({ where }) =>
-      where.sourceTermination?.entityId === 'entrada' && where.targetTermination?.entityType?.not === 'SPLITTER_OUTPUT' ? { id: 'ocupada' } : null);
+      where.OR?.some((item: { sourceTermination?: { entityId?: string }; targetTermination?: { entityType?: { not?: string } } }) =>
+        item.sourceTermination?.entityId === 'entrada' && item.targetTermination?.entityType?.not === 'SPLITTER_OUTPUT') ? { id: 'ocupada' } : null);
     await expect(service.createFiberSplice(dto)).rejects.toThrow('entrada ya está conectado');
     expect(tx.opticalConnection.create).not.toHaveBeenCalled();
   });

@@ -113,7 +113,7 @@ export class SplittersService {
       });
       await this.syncNapCapacity(box.id, tx);
       return splitter;
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
   }
 
   findAll(query: { boxId?: string } = {}) {
@@ -180,7 +180,7 @@ export class SplittersService {
       });
       if (current.boxId) await this.syncNapCapacity(current.boxId, tx);
       return updated;
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
   }
 
   // Si el splitter tiene fusiones activas, solo se elimina con `force` (el usuario ya confirmó): se

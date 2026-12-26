@@ -49,4 +49,24 @@ describe('elección de cualquier hilo del cable trazado', () => {
     await expect(service.createFiberLink(dto)).rejects.toThrow('no está libre');
     expect(prisma.opticalConnection.create).not.toHaveBeenCalled();
   });
+  it('permite conectar el lado libre de un hilo de paso a otro splitter', async () => {
+    const { service, prisma, sheet } = setup();
+    prisma.box.findUnique.mockResolvedValue({ id: 'nap', type: 'MANGA' });
+    prisma.cableConnection.findFirst.mockResolvedValue({ id: 'assignment', fiberFrom: 1, fiberTo: 12, role: 'PASS' } as never);
+    prisma.opticalConnection.findMany.mockResolvedValue([{ sourceTermination: { entityType: 'FIBER', entityId: 'f10' }, targetTermination: { entityType: 'SPLITTER_INPUT', entityId: 'in-other' } }] as never);
+    sheet.build.mockResolvedValue({ terminals: [{ key: 'SPLITTER_OUTPUT:port', fibers: [], splitter: { id: 'other' } }] } as never);
+    await expect(service.createFiberLink({ ...dto, deviceType: 'MANGA' })).resolves.toEqual({ id: 'link' });
+  });
+  it('rechaza conectar ambos lados del hilo al mismo splitter', async () => {
+    const { service, prisma, sheet } = setup();
+    prisma.box.findUnique.mockResolvedValue({ id: 'nap', type: 'MANGA' });
+    prisma.cableConnection.findFirst.mockResolvedValue({ id: 'assignment', fiberFrom: 1, fiberTo: 12, role: 'PASS' } as never);
+    prisma.opticalConnection.findMany.mockResolvedValue([{ sourceTermination: { entityType: 'FIBER', entityId: 'f10' }, targetTermination: { entityType: 'SPLITTER_INPUT', entityId: 'in' } }] as never);
+    sheet.build.mockResolvedValue({ terminals: [
+      { key: 'SPLITTER_INPUT:in', fibers: [{ fiberId: 'f10' }], splitter: { id: 'same' } },
+      { key: 'SPLITTER_OUTPUT:port', fibers: [], splitter: { id: 'same' } },
+    ] } as never);
+    await expect(service.createFiberLink({ ...dto, deviceType: 'MANGA' })).rejects.toThrow('deben ser distintos');
+    expect(prisma.opticalConnection.create).not.toHaveBeenCalled();
+  });
 });

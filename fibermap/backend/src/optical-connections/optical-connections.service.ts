@@ -183,8 +183,21 @@ export class OpticalConnectionsService {
         ] },
         include: { sourceTermination: true, targetTermination: true, targetFiber: { select: { number: true } } },
       });
-      if (active.some((c) => (c.sourceTermination.entityType === FIBER_ENTITY && c.sourceTermination.entityId === fiber.id) ||
-        (c.targetTermination.entityType === FIBER_ENTITY && c.targetTermination.entityId === fiber.id))) {
+      const side = storedType === 'SPLITTER_INPUT' ? 'IN' : storedType === 'SPLITTER_OUTPUT' ? 'OUT' : null;
+      const separateSides = dto.deviceType === 'MANGA' && covered.role === 'PASS' && side !== null;
+      const sideUsed = active.some((c) => {
+        const sourceIsFiber = c.sourceTermination.entityType === FIBER_ENTITY && c.sourceTermination.entityId === fiber.id;
+        const targetIsFiber = c.targetTermination.entityType === FIBER_ENTITY && c.targetTermination.entityId === fiber.id;
+        if (!sourceIsFiber && !targetIsFiber) return false;
+        if (!separateSides) return true;
+        if (sourceIsFiber) {
+          if (c.targetTermination.entityType === 'SPLITTER_OUTPUT') return side === 'OUT';
+          if (c.targetTermination.entityType === 'SPLITTER_INPUT' || c.targetTermination.entityType === FIBER_ENTITY) return side === 'IN';
+        }
+        if (targetIsFiber && (c.sourceTermination.entityType === 'SPLITTER_OUTPUT' || c.sourceTermination.entityType === FIBER_ENTITY)) return side === 'OUT';
+        return true;
+      });
+      if (sideUsed) {
         throw new ConflictException(`El hilo ${fiber.number} ya está en otro puerto de este dispositivo. Quítalo primero.`);
       }
       // Un puerto de empalme une hasta dos hilos. En un splitter, cada extremo físico (entrada o salida)
@@ -192,6 +205,10 @@ export class OpticalConnectionsService {
       const sheet = await this.connectionsTable.build(dto.deviceType as 'ODF' | 'MANGA' | 'NAP', dto.deviceId, isOdf ? (await tx.odf.findUnique({ where: { id: dto.deviceId }, select: { capacity: true } }))?.capacity : null, undefined, tx);
       const sheetKey = isOdf ? `ODF_PORT:${Number(portRef)}` : `${storedType}:${portId}`;
       const terminal = sheet.terminals.find((t) => t.key === sheetKey);
+      if (terminal?.splitter && sheet.terminals.some((other) => other.splitter?.id === terminal.splitter?.id &&
+        other.key !== terminal.key && other.fibers.some((linked) => linked.fiberId === fiber.id))) {
+        throw new BadRequestException('El hilo de entrada y el de salida del splitter deben ser distintos.');
+      }
       const onPort = terminal?.fibers.filter((f) => f.fiberId !== fiber.id) ?? [];
       const portCapacity = storedType === 'SPLITTER_INPUT' || storedType === 'SPLITTER_OUTPUT' ? 1 : MAX_FIBERS_PER_PORT;
       if (portCapacity === 1 && (terminal?.connectionIds?.length ?? 0) > 0 && onPort.length === 0) {
@@ -222,7 +239,7 @@ export class OpticalConnectionsService {
       await this.setPortStatus(storedType, portId, 'USED', tx);
       await this.syncBoxOccupancyForTypes([{ type: storedType, entityId: portId }], tx);
       return connection;
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
   }
 
   private async syncBoxOccupancyForTypes(references: { type: string; entityId: string }[], db: Prisma.TransactionClient = this.prisma) {
@@ -323,7 +340,7 @@ export class OpticalConnectionsService {
       ], tx);
 
       return connection;
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
   }
 
   // Un mapeo de continuidad no es un puerto físico: registra directamente qué hilo que entra en la
@@ -346,8 +363,10 @@ export class OpticalConnectionsService {
         tx.opticalConnection.findFirst({
           where: {
             deletedAt: null,
-            sourceTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.sourceFiberId },
-            targetTermination: { entityType: { not: 'SPLITTER_OUTPUT' }, boxId: dto.deviceId },
+            OR: [
+              { sourceTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.sourceFiberId }, targetTermination: { entityType: { not: 'SPLITTER_OUTPUT' }, boxId: dto.deviceId } },
+              { targetTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.sourceFiberId }, sourceTermination: { entityType: 'BOX_PORT', boxId: dto.deviceId } },
+            ],
           },
           select: { id: true },
         }),
@@ -357,6 +376,7 @@ export class OpticalConnectionsService {
             OR: [
               { targetTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.targetFiberId } },
               { sourceTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.targetFiberId }, targetTermination: { entityType: 'SPLITTER_OUTPUT', boxId: dto.deviceId } },
+              { sourceTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.targetFiberId }, targetTermination: { entityType: 'BOX_PORT', boxId: dto.deviceId } },
             ],
           },
           select: { id: true },
@@ -380,7 +400,7 @@ export class OpticalConnectionsService {
         },
         include: CONNECTION_INCLUDE,
       });
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
   }
 
   // La primera ruta alimenta la entrada del splitter; las posteriores solo ocupan una salida libre
@@ -412,6 +432,7 @@ export class OpticalConnectionsService {
         tx.opticalConnection.findFirst({ where: { deletedAt: null, OR: [
           { targetTermination: { entityType: FIBER_ENTITY, entityId: dto.targetFiberId, boxId: dto.deviceId } },
           { sourceTermination: { entityType: FIBER_ENTITY, entityId: dto.targetFiberId, boxId: dto.deviceId }, targetTermination: { entityType: 'SPLITTER_OUTPUT', boxId: dto.deviceId } },
+          { sourceTermination: { entityType: FIBER_ENTITY, entityId: dto.targetFiberId, boxId: dto.deviceId }, targetTermination: { entityType: 'BOX_PORT', boxId: dto.deviceId } },
         ] }, select: { id: true } }),
         tx.opticalConnection.findFirst({
           where: { deletedAt: null, targetTermination: { entityType: 'SPLITTER_INPUT', entityId: inputPort.id, boxId: dto.deviceId } },
@@ -432,12 +453,24 @@ export class OpticalConnectionsService {
       if (inputPort.status === 'RESERVED') throw new ConflictException('La entrada del splitter está reservada.');
       if (dto.sourceFiberId) {
         const sourceUsed = await tx.opticalConnection.findFirst({
-          where: { deletedAt: null, sourceTermination: { entityType: FIBER_ENTITY, entityId: dto.sourceFiberId, boxId: dto.deviceId } },
+          where: { deletedAt: null, OR: [
+            { sourceTermination: { entityType: FIBER_ENTITY, entityId: dto.sourceFiberId, boxId: dto.deviceId }, targetTermination: { entityType: { not: 'SPLITTER_OUTPUT' }, boxId: dto.deviceId } },
+            { targetTermination: { entityType: FIBER_ENTITY, entityId: dto.sourceFiberId, boxId: dto.deviceId }, sourceTermination: { entityType: 'BOX_PORT', boxId: dto.deviceId } },
+          ] },
           select: { id: true },
         });
         if (sourceUsed) throw new ConflictException('Este hilo de entrada ya tiene una conexión dentro de la manga.');
         if (inputUsed) throw new ConflictException('La entrada del splitter ya tiene una conexión.');
         if (inputPort.status && inputPort.status !== 'FREE') throw new ConflictException('La entrada del splitter no está libre.');
+        const splitterOutputs = await tx.splitterPort.findMany({ where: { splitterId: inputPort.splitterId, portType: 'OUTPUT' }, select: { id: true } });
+        const outputIds = splitterOutputs.map((port) => port.id);
+        if (outputIds.length) {
+          const sameFiber = await tx.opticalConnection.findFirst({ where: { deletedAt: null, OR: [
+            { sourceTermination: { entityType: FIBER_ENTITY, entityId: dto.sourceFiberId, boxId: dto.deviceId }, targetTermination: { entityType: 'SPLITTER_OUTPUT', entityId: { in: outputIds }, boxId: dto.deviceId } },
+            { targetTermination: { entityType: FIBER_ENTITY, entityId: dto.sourceFiberId, boxId: dto.deviceId }, sourceTermination: { entityType: 'SPLITTER_OUTPUT', entityId: { in: outputIds }, boxId: dto.deviceId } },
+          ] }, select: { id: true } });
+          if (sameFiber) throw new BadRequestException('El hilo de entrada y el de salida del splitter deben ser distintos.');
+        }
       } else if (!inputConnection || inputConnection.sourceTermination.entityType !== FIBER_ENTITY) {
         throw new ConflictException('Primero conecta un hilo de entrada al splitter antes de usar otra salida.');
       }
@@ -472,7 +505,7 @@ export class OpticalConnectionsService {
           data: { status: 'USED' },
         });
         return { inputConnection: createdInputConnection, outputConnection };
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
   }
 
   // Adaptador para instalaciones que aún llaman al endpoint de "mapeo normal". Una vez que una

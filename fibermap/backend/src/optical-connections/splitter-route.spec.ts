@@ -16,6 +16,7 @@ function setup() {
     },
     splitterPort: {
       findUnique: vi.fn().mockImplementation(async ({ where }) => where.id === 'in' ? input : output),
+      findMany: vi.fn().mockResolvedValue([]),
       updateMany: vi.fn().mockResolvedValue({ count: 2 }),
     },
     opticalConnection: {
@@ -71,6 +72,15 @@ describe('primera etapa de sangrado con splitter', () => {
     const { service, tx, output } = setup();
     output.splitterId = 'otro';
     await expect(service.createFiberSplitterRoute(dto)).rejects.toThrow('mismo splitter');
+    expect(tx.opticalConnection.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza alimentar un splitter con un hilo ya unido a otra de sus salidas', async () => {
+    const { service, tx } = setup();
+    tx.splitterPort.findMany.mockResolvedValue([{ id: 'out-anterior' }] as never);
+    tx.opticalConnection.findFirst.mockImplementation(async ({ where }) => where.OR?.some((side: { sourceTermination?: { entityType?: string; entityId?: { in?: string[] } }; targetTermination?: { entityId?: string } }) =>
+      side.sourceTermination?.entityType === 'SPLITTER_OUTPUT' && side.sourceTermination.entityId?.in?.includes('out-anterior') && side.targetTermination?.entityId === 'entrada') ? { id: 'loop' } : null);
+    await expect(service.createFiberSplitterRoute(dto)).rejects.toThrow('deben ser distintos');
     expect(tx.opticalConnection.create).not.toHaveBeenCalled();
   });
 

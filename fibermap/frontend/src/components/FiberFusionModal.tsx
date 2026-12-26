@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type { BoardCable, BoardFiber, BoardFiberMapping, BoardTerminal } from './FiberContinuityBoard';
 import { fiberColorHex, fiberColorLabel, textOnColor } from '../lib/fiberColors';
+import { fiberSideUnavailable } from '../lib/fusionAvailability';
 import './FiberFusionModal.css';
 
 type Side = 'IN' | 'OUT';
@@ -32,8 +33,6 @@ export default function FiberFusionModal({ cables, mappings, terminals, busy = f
   const [splitterInput, setSplitterInput] = useState<BoardTerminal | null>(null);
   const [splitterOutput, setSplitterOutput] = useState<BoardTerminal | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const mappedInputs = new Set(mappings.map((mapping) => mapping.inputFiberId));
-  const mappedOutputs = new Set(mappings.map((mapping) => mapping.outputFiberId));
   const splitters = useMemo(() => {
     const byId = new Map<string, SplitterRoute>();
     for (const terminal of terminals) {
@@ -103,7 +102,7 @@ export default function FiberFusionModal({ cables, mappings, terminals, busy = f
                 Buffer {buffer.number} · {fiberColorLabel(buffer.color)} <span>{open ? '−' : '+'}</span>
               </button>
               {open && <div className="fusion-fibers">{buffer.fibers.map((fiber) => {
-                const unavailable = Boolean(fiber.links?.length) || (side === 'IN' ? mappedInputs.has(fiber.id) : mappedOutputs.has(fiber.id));
+                const unavailable = fiberSideUnavailable(fiber, side, cable.role, mappings, terminals);
                 const picked = side === 'IN' ? source?.fiber.id === fiber.id : target?.fiber.id === fiber.id;
                 return <button type="button" key={fiber.id} disabled={busy || unavailable} className={picked ? 'is-picked' : ''} style={{ '--fusion-color': fiberColorHex(fiber.color), '--fusion-text': textOnColor(fiber.color) } as React.CSSProperties} onClick={() => selectFiber(side, cable, fiber)}><i aria-hidden="true" /><b>Hilo {String(fiber.number).padStart(2, '0')}</b><span>{unavailable ? 'Ya conectado' : fiber.service ?? 'Disponible'}</span></button>;
               })}</div>}
@@ -150,7 +149,8 @@ export default function FiberFusionModal({ cables, mappings, terminals, busy = f
       (source && splitterInput.fibers.length === 0 && !splitterOutput && !target) ||
       (splitterOutput && target && (source || splitterInput.fibers.length > 0))
     ));
-  const sameFiber = Boolean(source && target && source.fiber.id === target.fiber.id);
+  const sameFiber = Boolean(target && (source?.fiber.id === target.fiber.id ||
+    (mode === 'SPLITTER' && selectedSplitter?.input.fibers.some((fiber) => fiber.fiberId === target.fiber.id))));
   const summary = mode === 'SPLITTER'
     ? `${source ? `${source.cable.code} · Hilo ${source.fiber.number}` : selectedSplitter?.input.fibers.length ? 'Entrada ya conectada' : 'Entrada'} → ${selectedSplitter ? `${selectedSplitter.name || selectedSplitter.code} · ${splitterOutput?.label ?? 'elige salida'}` : 'elige splitter'} → ${target ? `${target.cable.code} · Hilo ${target.fiber.number}` : 'Salida'}`
     : `${source ? `${source.cable.code} · Hilo ${source.fiber.number}` : 'Selecciona un hilo de entrada'} → ${target ? `${target.cable.code} · Hilo ${target.fiber.number}` : 'Selecciona un hilo de salida'}`;
