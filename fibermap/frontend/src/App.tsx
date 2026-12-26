@@ -34,6 +34,8 @@ import MapDirectionControl from './components/MapDirectionControl';
 import { POLE_MIN_ZOOM } from './lib/mapZoom';
 import { nearestPole } from './lib/poleSnap';
 import { separateCableSegments } from './lib/cableSeparation';
+import { buildCableMapData, cableIdFromMapFeatures, CABLE_LAYER_IDS } from './lib/mapCableData';
+import { LatestMapRequest } from './lib/latestMapRequest';
 import EditEntityModal from './components/EditEntityModal';
 import { useAuth } from './context/AuthContext';
 import { apiFetch, apiList, isConnectionError } from './lib/api';
@@ -55,7 +57,6 @@ import {
   deleteElement,
   elementColor,
   fetchElements,
-  fiberWidth,
   readJson,
   updateElement,
   type ElementKind,
@@ -209,6 +210,7 @@ function App() {
     ...cables.filter(cable => cable.path?.length >= 2).map(cable => ({ id: cable.id, path: cable.path })),
     ...(isTracing && cablePoints.length >= 2 ? [{ id: '__draft__', path: cablePoints }] : []),
   ]), [cables, cablePoints, isTracing]);
+  const cableMapData = useMemo(() => buildCableMapData(cables, separatedCables), [cables, separatedCables]);
   const placingKind = TOOL_KIND[activeTool] ?? null;
   // Con estas herramientas los clics se imantan a los postes, así que se dibujan aunque estén ocultos en Ajustes.
   const snappingPoles = isTracing || isReserving || isIntegrating || !!pathEdit || placingKind === 'NAP' || placingKind === 'MANGA';
@@ -268,7 +270,9 @@ function App() {
 
   // Los postes importados pueden ser cientos de miles: solo se piden los de la zona visible (con un
   // margen) y únicamente a un zoom en el que se distinguen, en vez de descargarlos todos.
+  const poleRequest = useRef(new LatestMapRequest());
   const fetchPoles = async () => {
+    const controller = poleRequest.current.start();
     const map = mapRef.current;
     if (!map) return;
     if (map.getZoom() < POLE_MIN_ZOOM) {
@@ -286,9 +290,11 @@ function App() {
       limit: '30000',
     });
     try {
-      setPoles(await apiList<ImportedPole>(`/poles?${params}`, 'No se pudieron cargar los postes'));
+      const response = await apiFetch(`/poles?${params}`, { signal: controller.signal });
+      const records = await readJson(response, 'No se pudieron cargar los postes');
+      if (poleRequest.current.isCurrent(controller)) setPoles(Array.isArray(records) ? records : []);
     } catch (error) {
-      noteFailure('poles', error);
+      if (!controller.signal.aborted) noteFailure('poles', error);
     }
   };
 
@@ -296,8 +302,13 @@ function App() {
   const poleFetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const schedulePoleFetch = () => {
     if (poleFetchTimer.current) clearTimeout(poleFetchTimer.current);
+    poleRequest.current.cancel();
     poleFetchTimer.current = setTimeout(fetchPoles, 350);
   };
+  useEffect(() => () => {
+    if (poleFetchTimer.current) clearTimeout(poleFetchTimer.current);
+    poleRequest.current.cancel();
+  }, []);
 
   // Coordenadas numéricas de los postes cargados, para imantar los clics sin convertir texto cada vez.
   const poleIndex = useMemo(
@@ -662,7 +673,7 @@ function App() {
       return;
     }
 
-    const cableId = e.features?.find((feature: any) => /^cable-(layer|hit)-/.test(feature.layer?.id ?? ''))?.properties?.cableId;
+    const cableId = cableIdFromMapFeatures(e.features);
     if (activeTool === 'fiber-operation-corte') {
       const cable = cables.find(item => item.id === cableId);
       const map = mapRef.current;
@@ -1000,6 +1011,8 @@ function App() {
               }}
               style={{ width: '100%', height: '100%' }}
               mapStyle={baseMapStyle(activeBaseMap)}
+              maxTileCacheZoomLevels={6}
+              cancelPendingTileRequestsWhileZooming={false}
               onClick={handleMapClick}
               onContextMenu={handleMapContextMenu}
               onMouseDown={handleMapMouseDown}
@@ -1010,7 +1023,7 @@ function App() {
               dragPan={!isTracing}
               dragRotate={!isTracing}
               keyboard={false}
-              interactiveLayerIds={cables.flatMap((cable) => [`cable-layer-${cable.id}`, `cable-hit-${cable.id}`])}
+              interactiveLayerIds={CABLE_LAYER_IDS}
             >
               <NavigationControl position="top-right" />
               <ScaleControl position="bottom-right" unit="metric" maxWidth={110} />
@@ -1138,35 +1151,26 @@ function App() {
                 </Source>
               )}
 
-              {cables.map((cable) =>
-                cable.path?.length >= 2 ? (
-                  <Source
-                    key={cable.id}
-                    id={`cable-${cable.id}`}
-                    type="geojson"
-                    data={separatedCables.get(cable.id)!}
-                  >
-                    <Layer
-                      id={`cable-layer-${cable.id}`}
-                      type="line"
-                      paint={{
-                        'line-color': cable.id === propertiesCable?.id && previewColor ? previewColor : cableColor(cable),
-                        'line-width': fiberWidth(cable.fiberCount) + (cable.id === propertiesCable?.id ? 2 : 0),
-                        'line-offset': ['get', 'offset'],
-                        'line-opacity': pathEdit?.cableId === cable.id ? 0.25 : 1,
-                      }}
-                      layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-                    />
-                    {/* Franja invisible más ancha: hace mucho más fácil acertar el clic sobre la fibra. */}
-                    <Layer
-                      id={`cable-hit-${cable.id}`}
-                      type="line"
-                      paint={{ 'line-color': '#000000', 'line-width': 16, 'line-opacity': 0.01, 'line-offset': ['get', 'offset'] }}
-                      layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-                    />
-                  </Source>
-                ) : null,
-              )}
+              <Source id="cables" type="geojson" data={cableMapData}>
+                <Layer
+                  id="cables-line"
+                  type="line"
+                  paint={{
+                    'line-color': previewColor && propertiesCable ? ['case', ['==', ['get', 'cableId'], propertiesCable.id], previewColor, ['get', 'color']] : ['get', 'color'],
+                    'line-width': ['+', ['get', 'width'], ['case', ['==', ['get', 'cableId'], propertiesCable?.id ?? ''], 2, 0]],
+                    'line-offset': ['get', 'offset'],
+                    'line-opacity': ['case', ['==', ['get', 'cableId'], pathEdit?.cableId ?? ''], 0.25, 1],
+                  }}
+                  layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+                />
+                {/* Franja invisible más ancha para seleccionar fibras sin aumentar su grosor visual. */}
+                <Layer
+                  id="cables-hit"
+                  type="line"
+                  paint={{ 'line-color': '#000000', 'line-width': 16, 'line-opacity': 0.01, 'line-offset': ['get', 'offset'] }}
+                  layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+                />
+              </Source>
 
               {isTracing && cablePoints.length >= 2 && (
                 <Source

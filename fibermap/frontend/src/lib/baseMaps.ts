@@ -13,14 +13,20 @@ export interface BaseMapOption {
 
 const openStreetMapStyle: StyleSpecification = {
   version: 8,
-  sources: { 'osm-tiles': { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, attribution: '&copy; OpenStreetMap contributors' } },
-  layers: [{ id: 'osm-tiles-layer', type: 'raster', source: 'osm-tiles', minzoom: 0, maxzoom: 22 }],
+  sources: { 'osm-tiles': { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '&copy; OpenStreetMap contributors' } },
+  layers: [
+    { id: 'osm-background', type: 'background', paint: { 'background-color': '#e8e6df' } },
+    { id: 'osm-tiles-layer', type: 'raster', source: 'osm-tiles', paint: { 'raster-fade-duration': 150 } },
+  ],
 };
 
 const esriSatelliteStyle: StyleSpecification = {
   version: 8,
-  sources: { 'esri-world-imagery': { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, attribution: 'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
-  layers: [{ id: 'esri-world-imagery-layer', type: 'raster', source: 'esri-world-imagery', minzoom: 0, maxzoom: 19 }],
+  sources: { 'esri-world-imagery': { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19, attribution: 'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
+  layers: [
+    { id: 'esri-background', type: 'background', paint: { 'background-color': '#8b9794' } },
+    { id: 'esri-world-imagery-layer', type: 'raster', source: 'esri-world-imagery', paint: { 'raster-fade-duration': 150 } },
+  ],
 };
 
 export const BASE_MAP_OPTIONS: readonly BaseMapOption[] = [
