@@ -49,6 +49,13 @@ describe('elección de cualquier hilo del cable trazado', () => {
     await expect(service.createFiberLink(dto)).rejects.toThrow('no está libre');
     expect(prisma.opticalConnection.create).not.toHaveBeenCalled();
   });
+  it('rechaza un hilo usado en una conexión entre puertos', async () => {
+    const { service, prisma } = setup();
+    prisma.opticalConnection.findMany.mockResolvedValue([{ sourceFiberId: 'f10', targetFiberId: null,
+      sourceTermination: { entityType: 'BOX_PORT', entityId: 'p1' }, targetTermination: { entityType: 'BOX_PORT', entityId: 'p2' } }] as never);
+    await expect(service.createFiberLink(dto)).rejects.toThrow('ya está en otro puerto');
+    expect(prisma.opticalConnection.create).not.toHaveBeenCalled();
+  });
   it('permite conectar el lado libre de un hilo de paso a otro splitter', async () => {
     const { service, prisma, sheet } = setup();
     prisma.box.findUnique.mockResolvedValue({ id: 'nap', type: 'MANGA' });

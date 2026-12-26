@@ -14,6 +14,16 @@ import { ConnectionsTableService, MAX_FIBERS_PER_PORT, boxPortLabel, splitterPor
 // Extremo de un hilo dentro de un dispositivo (enlaces hilo → puerto de la tabla de conexiones).
 export const FIBER_ENTITY = 'FIBER';
 
+// En algunas fusiones antiguas el hilo está en los campos de la conexión y ambos extremos son
+// puertos. Sin un extremo FIBER no se puede inferir un lado, así que se conserva como ocupado.
+function portPairFiberUse(boxId: string, fiberId: string): Prisma.OpticalConnectionWhereInput {
+  return {
+    OR: [{ sourceFiberId: fiberId }, { targetFiberId: fiberId }],
+    sourceTermination: { boxId, entityType: { not: FIBER_ENTITY } },
+    targetTermination: { boxId, entityType: { not: FIBER_ENTITY } },
+  };
+}
+
 const CONNECTION_INCLUDE = {
   sourceTermination: true,
   targetTermination: true,
@@ -180,6 +190,8 @@ export class OpticalConnectionsService {
         where: { deletedAt: null, OR: [
           { sourceTermination: { entityType: FIBER_ENTITY, ...deviceScope } },
           { targetTermination: { entityType: FIBER_ENTITY, ...deviceScope } },
+          { sourceTermination: deviceScope, sourceFiberId: fiber.id },
+          { targetTermination: deviceScope, targetFiberId: fiber.id },
         ] },
         include: { sourceTermination: true, targetTermination: true, targetFiber: { select: { number: true } } },
       });
@@ -188,7 +200,7 @@ export class OpticalConnectionsService {
       const sideUsed = active.some((c) => {
         const sourceIsFiber = c.sourceTermination.entityType === FIBER_ENTITY && c.sourceTermination.entityId === fiber.id;
         const targetIsFiber = c.targetTermination.entityType === FIBER_ENTITY && c.targetTermination.entityId === fiber.id;
-        if (!sourceIsFiber && !targetIsFiber) return false;
+        if (!sourceIsFiber && !targetIsFiber) return c.sourceFiberId === fiber.id || c.targetFiberId === fiber.id;
         if (!separateSides) return true;
         if (sourceIsFiber) {
           if (c.targetTermination.entityType === 'SPLITTER_OUTPUT') return side === 'OUT';
@@ -292,6 +304,16 @@ export class OpticalConnectionsService {
       if (!box || box.deletedAt) throw new NotFoundException('Caja no encontrada');
       if (dto.sourceFiberId) await this.assertFiberAtBox(dto.sourceFiberId, box, 'origen', tx);
       if (dto.targetFiberId) await this.assertFiberAtBox(dto.targetFiberId, box, 'destino', tx);
+      const fiberIds = [...new Set([dto.sourceFiberId, dto.targetFiberId].filter((id): id is string => Boolean(id)))];
+      if (fiberIds.length) {
+        const occupied = await tx.opticalConnection.findFirst({ where: { deletedAt: null, OR: [
+          { sourceTermination: { boxId: box.id }, sourceFiberId: { in: fiberIds } },
+          { targetTermination: { boxId: box.id }, targetFiberId: { in: fiberIds } },
+          { sourceTermination: { boxId: box.id, entityType: FIBER_ENTITY, entityId: { in: fiberIds } } },
+          { targetTermination: { boxId: box.id, entityType: FIBER_ENTITY, entityId: { in: fiberIds } } },
+        ] }, select: { id: true } });
+        if (occupied) throw new ConflictException('Uno de los hilos ya tiene una conexión en esta caja.');
+      }
 
       const validatePort = async (type: string, id: string) => {
         if (type === 'BOX_PORT') {
@@ -366,6 +388,7 @@ export class OpticalConnectionsService {
             OR: [
               { sourceTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.sourceFiberId }, targetTermination: { entityType: { not: 'SPLITTER_OUTPUT' }, boxId: dto.deviceId } },
               { targetTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.sourceFiberId }, sourceTermination: { entityType: 'BOX_PORT', boxId: dto.deviceId } },
+              portPairFiberUse(dto.deviceId, dto.sourceFiberId),
             ],
           },
           select: { id: true },
@@ -377,6 +400,7 @@ export class OpticalConnectionsService {
               { targetTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.targetFiberId } },
               { sourceTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.targetFiberId }, targetTermination: { entityType: 'SPLITTER_OUTPUT', boxId: dto.deviceId } },
               { sourceTermination: { entityType: FIBER_ENTITY, boxId: dto.deviceId, entityId: dto.targetFiberId }, targetTermination: { entityType: 'BOX_PORT', boxId: dto.deviceId } },
+              portPairFiberUse(dto.deviceId, dto.targetFiberId),
             ],
           },
           select: { id: true },
@@ -433,6 +457,7 @@ export class OpticalConnectionsService {
           { targetTermination: { entityType: FIBER_ENTITY, entityId: dto.targetFiberId, boxId: dto.deviceId } },
           { sourceTermination: { entityType: FIBER_ENTITY, entityId: dto.targetFiberId, boxId: dto.deviceId }, targetTermination: { entityType: 'SPLITTER_OUTPUT', boxId: dto.deviceId } },
           { sourceTermination: { entityType: FIBER_ENTITY, entityId: dto.targetFiberId, boxId: dto.deviceId }, targetTermination: { entityType: 'BOX_PORT', boxId: dto.deviceId } },
+          portPairFiberUse(dto.deviceId, dto.targetFiberId),
         ] }, select: { id: true } }),
         tx.opticalConnection.findFirst({
           where: { deletedAt: null, targetTermination: { entityType: 'SPLITTER_INPUT', entityId: inputPort.id, boxId: dto.deviceId } },
@@ -456,6 +481,7 @@ export class OpticalConnectionsService {
           where: { deletedAt: null, OR: [
             { sourceTermination: { entityType: FIBER_ENTITY, entityId: dto.sourceFiberId, boxId: dto.deviceId }, targetTermination: { entityType: { not: 'SPLITTER_OUTPUT' }, boxId: dto.deviceId } },
             { targetTermination: { entityType: FIBER_ENTITY, entityId: dto.sourceFiberId, boxId: dto.deviceId }, sourceTermination: { entityType: 'BOX_PORT', boxId: dto.deviceId } },
+            portPairFiberUse(dto.deviceId, dto.sourceFiberId),
           ] },
           select: { id: true },
         });
@@ -508,10 +534,14 @@ export class OpticalConnectionsService {
     }, { maxWait: 10_000, timeout: 20_000 });
   }
 
-  // Adaptador para instalaciones que aún llaman al endpoint de "mapeo normal". Una vez que una
-  // conexión se registra, la tabla y el motor de continuidad calculan el mapeo desde esa fuente.
-  async setNormalMapping(dto: unknown) {
-    return this.create(dto as CreateOpticalConnectionDto);
+  // Adaptador para llamadas antiguas al mapeo directo. Nunca cambia rangos ni reemplaza fusiones:
+  // la misma validación del editor obliga a liberar explícitamente los extremos ya ocupados.
+  async setNormalMapping(dto: { boxId?: string; sourceFiberId?: string; targetFiberId?: string } | null) {
+    const { boxId, sourceFiberId, targetFiberId } = dto ?? {};
+    if (![boxId, sourceFiberId, targetFiberId].every((value) => typeof value === 'string' && value.trim().length > 0)) {
+      throw new BadRequestException('Indica la manga y los hilos de entrada y salida.');
+    }
+    return this.createFiberSplice({ deviceType: 'MANGA', deviceId: boxId!, sourceFiberId: sourceFiberId!, targetFiberId: targetFiberId! });
   }
 
   // Las mangas de empalme con una entrada y una salida enlazan hilos del mismo número.
@@ -546,18 +576,25 @@ export class OpticalConnectionsService {
             select: { id: true, cableId: true, number: true },
           }),
           tx.opticalConnection.findMany({
-            where: { deletedAt: null, sourceTermination: { boxId: box.id } },
-            select: { sourceTermination: { select: { entityType: true, entityId: true } }, targetTermination: { select: { entityType: true, entityId: true } } },
+            where: { deletedAt: null, OR: [{ sourceTermination: { boxId: box.id } }, { targetTermination: { boxId: box.id } }] },
+            select: { sourceFiberId: true, targetFiberId: true, sourceTermination: { select: { entityType: true, entityId: true } }, targetTermination: { select: { entityType: true, entityId: true } } },
           }),
         ]);
-        const usedInputs = new Set(connections.filter((item) => item.sourceTermination.entityType === FIBER_ENTITY).map((item) => item.sourceTermination.entityId));
-        const usedOutputs = new Set(connections.filter((item) => item.targetTermination.entityType === FIBER_ENTITY).map((item) => item.targetTermination.entityId));
+        // Los cables END y START tienen un único extremo en la manga. Cualquier enlace existente
+        // de ese hilo lo reserva, incluso los enlaces antiguos con hilo en un puerto de splitter.
+        const usedFibers = new Set<string>();
+        for (const item of connections) {
+          if (item.sourceFiberId) usedFibers.add(item.sourceFiberId);
+          if (item.targetFiberId) usedFibers.add(item.targetFiberId);
+          if (item.sourceTermination.entityType === FIBER_ENTITY) usedFibers.add(item.sourceTermination.entityId);
+          if (item.targetTermination.entityType === FIBER_ENTITY) usedFibers.add(item.targetTermination.entityId);
+        }
         const inputFibers = new Map(fibers.filter((fiber) => fiber.cableId === input.cableId).map((fiber) => [fiber.number, fiber]));
         const outputFibers = new Map(fibers.filter((fiber) => fiber.cableId === output.cableId).map((fiber) => [fiber.number, fiber]));
         let created = 0;
         for (const [number, source] of inputFibers) {
           const target = outputFibers.get(number);
-          if (!target || usedInputs.has(source.id) || usedOutputs.has(target.id)) continue;
+          if (!target || usedFibers.has(source.id) || usedFibers.has(target.id)) continue;
           const termination = async (fiberId: string) => {
             const existing = await tx.opticalTermination.findFirst({ where: { boxId: box.id, entityType: FIBER_ENTITY, entityId: fiberId } });
             return existing ?? tx.opticalTermination.create({ data: { boxId: box.id, type: 'FIBER_END', entityType: FIBER_ENTITY, entityId: fiberId } });

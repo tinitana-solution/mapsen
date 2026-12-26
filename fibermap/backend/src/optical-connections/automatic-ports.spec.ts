@@ -1,92 +1,110 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OpticalConnectionsService } from './optical-connections.service.js';
 
-function setup(kinds = ['ODF', 'MANGA', 'NAP']) {
-  const stops = kinds.map((elementType, i) => ({ elementType, elementId: `d${i}`, fiberFrom: 1, fiberTo: 12 }));
-  const prisma = {
-    cableConnection: { findMany: vi.fn().mockResolvedValue(stops), update: vi.fn().mockResolvedValue({}) },
-    odf: { findUnique: vi.fn().mockResolvedValue({ capacity: 12, code: 'ODF' }) },
-    box: { findUnique: vi.fn().mockResolvedValue({ capacity: 12, code: 'BOX' }) },
-    fiber: { findFirst: vi.fn().mockResolvedValue({ id: 'f1' }) },
-    opticalConnection: { findFirst: vi.fn().mockResolvedValue(null), update: vi.fn().mockResolvedValue({}) },
-    boxPort: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ id: 'new-port' }) },
+function setup() {
+  const cables = [
+    { cableId: 'in', role: 'END', fiberFrom: 1, fiberTo: 3 },
+    { cableId: 'out', role: 'START', fiberFrom: 1, fiberTo: 3 },
+  ];
+  const fibers = ['in', 'out'].flatMap((cableId) => [1, 2, 3].map((number) => ({ id: `${cableId}-${number}`, cableId, number })));
+  const tx = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    cableConnection: { findMany: vi.fn().mockResolvedValue(cables) },
+    fiber: { findMany: vi.fn().mockResolvedValue(fibers) },
+    opticalConnection: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({}) },
+    opticalTermination: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockImplementation(async ({ data }) => ({ id: data.entityId })),
+    },
   };
-  const sheet = { build: vi.fn().mockResolvedValue({ terminals: [{ key: 'BOX_PORT:p1', fibers: [], status: 'FREE' }] }) };
-  const service = new OpticalConnectionsService(prisma as never, {} as never, sheet as never);
-  const link = vi.spyOn(service, 'createFiberLink').mockResolvedValue({} as never);
-  return { prisma, sheet, service, link, stops };
+  const prisma = {
+    cableConnection: { findMany: vi.fn().mockResolvedValue([{ elementId: 'manga' }]) },
+    box: { findMany: vi.fn().mockResolvedValue([{ id: 'manga' }]) },
+    $transaction: vi.fn().mockImplementation(async (fn) => fn(tx)),
+  };
+  const service = new OpticalConnectionsService(prisma as never, {} as never, {} as never);
+  const link = vi.spyOn(service, 'createFiberLink');
+  return { tx, prisma, service, link };
 }
 
-describe('asignación de puertos al trazar', () => {
-  it.each([['ODF', 'MANGA'], ['MANGA', 'NAP'], ['MANGA', 'MANGA']])('registra ambos extremos %s y %s', async (a, b) => {
-    const { service, link } = setup([a, b]);
-    await service.assignCablePorts('c1');
-    expect(link.mock.calls.map(([dto]) => [dto.deviceType, dto.deviceId, dto.fiberId])).toEqual([[a, 'd0', 'f1'], [b, 'd1', 'f1']]);
-  });
-  it('respeta conexiones existentes sin duplicarlas', async () => {
+const term = (entityType: string, entityId: string) => ({ entityType, entityId });
+
+describe('asignación segura al trazar', () => {
+  it('no crea puertos ni conexiones ópticas en un trayecto sin mangas de empalme', async () => {
     const { service, prisma, link } = setup();
-    prisma.opticalConnection.findFirst.mockResolvedValue({ id: 'existing' } as never);
-    await service.assignCablePorts('c1');
+    prisma.box.findMany.mockResolvedValue([]);
+    await expect(service.assignCablePorts('cable')).resolves.toMatchObject({ assignedPorts: 0 });
+    expect(prisma.box.findMany.mock.calls[0][0].where).toMatchObject({ type: 'MANGA', mangaType: 'EMPALME' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(link).not.toHaveBeenCalled();
   });
-  it('evita puertos llenos y prefiere uno libre', async () => {
-    const { service, sheet, link } = setup(['MANGA']);
-    sheet.build.mockResolvedValue({ terminals: [
-      { key: 'BOX_PORT:full', fibers: [{}, {}], status: 'USED' },
-      { key: 'BOX_PORT:free', fibers: [], status: 'FREE' },
-    ] } as never);
-    await service.assignCablePorts('c1');
-    expect(link.mock.calls[0][0].terminalKey).toBe('BOX_PORT:free');
-  });
-  it('crea un puerto para una caja sin inventario de puertos', async () => {
-    const { service, sheet, link } = setup(['NAP']);
-    sheet.build.mockResolvedValue({ terminals: [] });
-    await service.assignCablePorts('c1');
-    expect(link.mock.calls[0][0].terminalKey).toBe('BOX_PORT:new-port');
-  });
-  it('rechaza un ODF sin puertos disponibles', async () => {
-    const { service, sheet, link } = setup(['ODF']);
-    sheet.build.mockResolvedValue({ terminals: [] });
-    await expect(service.assignCablePorts('c1')).rejects.toThrow('no tiene puertos disponibles');
-    expect(link).not.toHaveBeenCalled();
-  });
-});
 
-
-describe('distribución normal sin puertos', () => {
-  function normal(role = 'START', otherRole = 'END', mangaType = 'DISTRIBUCION_NORMAL') {
-    const env = setup(['MANGA']);
-    env.stops[0].fiberTo = 3;
-    Object.assign(env.stops[0], { cableId: 'out', role });
-    env.prisma.box.findUnique.mockResolvedValue({ capacity: 12, code: 'MG', mangaType } as never);
-    env.prisma.cableConnection.findMany.mockResolvedValueOnce(env.stops).mockResolvedValue([{ cableId: 'in', fiberFrom: 1, fiberTo: 3, role: otherRole }] as never);
-    env.prisma.fiber.findFirst.mockImplementation(async ({ where }) => ({ id: `${where.cable.cableId}-${where.number}` }));
-    const splice = vi.spyOn(env.service, 'create').mockResolvedValue({} as never);
-    return { ...env, splice };
-  }
-  it.each(['DISTRIBUCION_NORMAL', 'PASO', 'EMPALME'])('une todos los hilos sin puertos en %s', async (mangaType) => {
-    const env = normal('START', 'END', mangaType);
-    await env.service.assignCablePorts('out');
-    expect(env.splice.mock.calls.map(([dto]) => [dto.sourceId, dto.targetId])).toEqual([
+  it('conecta solamente hilos del mismo número cuando hay una entrada y una salida', async () => {
+    const { service, tx, link } = setup();
+    await expect(service.assignCablePorts('out')).resolves.toMatchObject({ assignedPorts: 3 });
+    expect(tx.opticalConnection.create.mock.calls.map(([args]) => [args.data.sourceFiberId, args.data.targetFiberId])).toEqual([
       ['in-1', 'out-1'], ['in-2', 'out-2'], ['in-3', 'out-3'],
     ]);
-    expect(env.link).not.toHaveBeenCalled();
-    expect(env.prisma.boxPort.create).not.toHaveBeenCalled();
+    expect(link).not.toHaveBeenCalled();
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.opticalConnection.findMany.mock.invocationCallOrder[0]);
   });
-  it('respeta empalmes existentes y no ocupa de nuevo sus hilos', async () => {
-    const env = normal();
-    env.prisma.opticalConnection.findFirst.mockResolvedValue({ id: 'used' } as never);
-    await env.service.assignCablePorts('out');
-    expect(env.splice).not.toHaveBeenCalled();
+
+  it('no conecta hilos fuera de la intersección de los rangos', async () => {
+    const { service, tx } = setup();
+    tx.cableConnection.findMany.mockResolvedValue([
+      { cableId: 'in', role: 'END', fiberFrom: 2, fiberTo: 3 },
+      { cableId: 'out', role: 'START', fiberFrom: 1, fiberTo: 2 },
+    ]);
+    tx.fiber.findMany.mockResolvedValue([{ id: 'in-2', cableId: 'in', number: 2 }, { id: 'out-2', cableId: 'out', number: 2 }]);
+    await expect(service.assignCablePorts('out')).resolves.toMatchObject({ assignedPorts: 1 });
+    expect(tx.opticalConnection.create.mock.calls[0][0].data).toMatchObject({ sourceFiberId: 'in-2', targetFiberId: 'out-2' });
+    expect(tx.fiber.findMany.mock.calls[0][0].where.number).toEqual({ gte: 2, lte: 2 });
   });
-  it('no une dos fibras que salen de la manga', async () => {
-    const env = normal('START', 'START');
-    await env.service.assignCablePorts('out');
-    expect(env.splice).not.toHaveBeenCalled();
+
+  it('no crea empalmes si los rangos no se superponen', async () => {
+    const { service, tx } = setup();
+    tx.cableConnection.findMany.mockResolvedValue([
+      { cableId: 'in', role: 'END', fiberFrom: 1, fiberTo: 1 },
+      { cableId: 'out', role: 'START', fiberFrom: 2, fiberTo: 3 },
+    ]);
+    await expect(service.assignCablePorts('out')).resolves.toMatchObject({ assignedPorts: 0 });
+    expect(tx.opticalConnection.create).not.toHaveBeenCalled();
   });
-  it('conserva la dirección cuando se traza después la fibra de entrada', async () => {
-    const env = normal('END', 'START');
-    await env.service.assignCablePorts('out');
-    expect(env.splice.mock.calls[0][0]).toMatchObject({ sourceId: 'out-1', targetId: 'in-1', sourceType: 'FIBER', targetType: 'FIBER' });
+
+  it.each([
+    [term('FIBER', 'in-1'), term('FIBER', 'out-2')],
+    [term('FIBER', 'in-1'), term('SPLITTER_OUTPUT', 'port')],
+    [term('SPLITTER_OUTPUT', 'port'), term('FIBER', 'out-2')],
+    [term('FIBER', 'out-2'), term('SPLITTER_OUTPUT', 'port')],
+  ])('respeta las terminaciones ocupadas en cualquier dirección', async (sourceTermination, targetTermination) => {
+    const { service, tx } = setup();
+    tx.opticalConnection.findMany.mockResolvedValue([{ sourceTermination, targetTermination }] as never);
+    await service.assignCablePorts('out');
+    const created = tx.opticalConnection.create.mock.calls.map(([args]) => args.data);
+    for (const end of [sourceTermination, targetTermination]) {
+      if (end.entityType === 'FIBER') expect(created.some((item) => item.sourceFiberId === end.entityId || item.targetFiberId === end.entityId)).toBe(false);
+    }
+    expect(tx.opticalConnection.findMany.mock.calls[0][0].where.OR).toEqual([{ sourceTermination: { boxId: 'manga' } }, { targetTermination: { boxId: 'manga' } }]);
+  });
+
+  it('respeta hilos indicados en conexiones entre puertos', async () => {
+    const { service, tx } = setup();
+    tx.opticalConnection.findMany.mockResolvedValue([{
+      sourceTermination: term('BOX_PORT', 'p1'), targetTermination: term('BOX_PORT', 'p2'),
+      sourceFiberId: 'in-1', targetFiberId: 'out-2',
+    }] as never);
+    await expect(service.assignCablePorts('out')).resolves.toMatchObject({ assignedPorts: 1 });
+    expect(tx.opticalConnection.create.mock.calls[0][0].data).toMatchObject({ sourceFiberId: 'in-3', targetFiberId: 'out-3' });
+  });
+
+  it.each([
+    [{ cableId: 'in', role: 'START', fiberFrom: 1, fiberTo: 3 }, { cableId: 'out', role: 'START', fiberFrom: 1, fiberTo: 3 }],
+    [{ cableId: 'in', role: 'PASS', fiberFrom: 1, fiberTo: 3 }, { cableId: 'out', role: 'START', fiberFrom: 1, fiberTo: 3 }],
+    [{ cableId: 'in', role: 'END', fiberFrom: 1, fiberTo: 3 }],
+  ])('no decide por el usuario cuando la dirección es ambigua', async (...cables) => {
+    const { service, tx } = setup();
+    tx.cableConnection.findMany.mockResolvedValue(cables);
+    await expect(service.assignCablePorts('out')).resolves.toMatchObject({ assignedPorts: 0 });
+    expect(tx.opticalConnection.create).not.toHaveBeenCalled();
   });
 });

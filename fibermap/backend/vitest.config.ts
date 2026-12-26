@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
-    include: ['**/*.spec.ts'],
+    // Evita ejecutar copias temporales o artefactos; las pruebas e2e usan su propia configuración.
+    include: ['src/**/*.spec.ts', 'test/**/*.spec.ts'],
   },
 });
