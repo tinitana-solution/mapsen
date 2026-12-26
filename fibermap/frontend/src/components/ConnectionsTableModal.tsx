@@ -61,6 +61,7 @@ interface ConnectionsTableModalProps {
   onClose: () => void;
   onTrace: (fiberId?: string) => void;
   integrationMode?: 'auto' | 'manual';
+  sangrado?: boolean;
 }
 
 const TITLE_BY_KIND: Record<DeviceKind, string> = { ODF: 'Tabla de puertos', MANGA: 'Tabla de conexiones', NAP: 'Tabla de conexiones' };
@@ -230,7 +231,7 @@ function DeviceTable({ name, terminals, canEdit, picking, busy, onPickTerminal, 
 // Hoja de conexiones de un ODF, una manga o una caja NAP, en dos partes como la hoja de empalme de
 // Excel: a la izquierda cada fibra (hilo, buffer, servicio y en qué puerto entra) y a la derecha el
 // dispositivo (sus puertos y qué hilo entra en cada uno). Clic en un hilo y luego en un puerto los conecta.
-export default function ConnectionsTableModal({ elementKind, elementId, canEdit, onCablesChanged, onClose, onTrace, integrationMode }: ConnectionsTableModalProps) {
+export default function ConnectionsTableModal({ elementKind, elementId, canEdit, onCablesChanged, onClose, onTrace, integrationMode, sangrado }: ConnectionsTableModalProps) {
   const titleId = useId();
   const [table, setTable] = useState<ConnectionsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -506,6 +507,7 @@ export default function ConnectionsTableModal({ elementKind, elementId, canEdit,
           {loading && <p className="muted">Cargando...</p>}
           {error && <DismissibleAlert className="cable-inspector-error" onClose={() => setError(null)}>{error}</DismissibleAlert>}
           {notice && <p role="status">{notice}</p>}
+          {canEdit && sangrado && <p className="connections-sheet-hint" role="status">Para configurar la derivación, crea un splitter en el mapa de continuidad y usa «Fusionar por buffers» para conectar su entrada. Traza una fibra de salida hasta esta manga y vuelve a abrir la tabla para conectarla a una salida del splitter.</p>}
           {!canEdit && <p className="connections-sheet-hint">Solo lectura. Puedes consultar las conexiones y trazar los hilos.</p>}
           {canEdit && integrationMode && table && table.cables.length < 2 && <p role="status">Esta manga necesita al menos dos fibras conectadas para integrar. Traza o conecta la otra fibra y vuelve a abrir la tabla.</p>}
           {canEdit && showIntegration && table && <section className="ordered-integration" aria-label="Integración automática en orden">

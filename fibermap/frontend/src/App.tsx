@@ -159,7 +159,7 @@ function App() {
   const [cutBusy, setCutBusy] = useState(false);
   const [selectedElement, setSelectedElement] = useState<NetworkElement | null>(null);
   const [selectedCable, setSelectedCable] = useState<CableSelection | null>(null);
-  const [connectionsTableTarget, setConnectionsTableTarget] = useState<{ kind: ElementKind; id: string; integrationMode?: 'auto' | 'manual' } | null>(null);
+  const [connectionsTableTarget, setConnectionsTableTarget] = useState<{ kind: ElementKind; id: string; integrationMode?: 'auto' | 'manual'; sangrado?: boolean } | null>(null);
   const [editingElement, setEditingElement] = useState<NetworkElement | null>(null);
   const [preloadBoxId, setPreloadBoxId] = useState<string | null>(null);
   const [preloadKind, setPreloadKind] = useState<ElementKind | null>(null);
@@ -697,7 +697,7 @@ function App() {
       return;
     }
     if (activeTool === 'fiber-operation-sangrado' && !cableId) {
-      setMapHint('Selecciona un tramo de fibra para colocar la manga de empalme.');
+      setMapHint('Selecciona un tramo de fibra para colocar la manga de distribución.');
       return;
     }
     if (cableId && !placingKind) {
@@ -815,7 +815,7 @@ function App() {
     const created = await createElement(kind, values);
     if (repairMarker) { setConnectionsTableTarget({ kind: 'MANGA', id: created.id }); setRepairMarker(null); }
     if (cutPreparingManga) { setCutPreparingManga(false); setCutPoint(null); }
-    if (activeTool === 'fiber-operation-sangrado') setConnectionsTableTarget({ kind: 'MANGA', id: created.id });
+    if (activeTool === 'fiber-operation-sangrado') setConnectionsTableTarget({ kind: 'MANGA', id: created.id, sangrado: true });
     if (isIntegrating) setConnectionsTableTarget({ kind: 'MANGA', id: created.id, integrationMode: activeTool.endsWith('-auto') ? 'auto' : 'manual' });
     setSelectedElement(created);
     setMapClickCoord(null);
@@ -1047,7 +1047,7 @@ function App() {
                       else setMapHint('Selecciona una manga de distribución para configurar sus splitters.');
                       return;
                     }
-                    if (activeTool === 'fiber-operation-sangrado') { setMapHint('Selecciona un tramo de fibra para colocar la manga de empalme.'); return; }
+                    if (activeTool === 'fiber-operation-sangrado') { setMapHint('Selecciona un tramo de fibra para colocar la manga de distribución.'); return; }
                     const target = reserveTarget(activeTool, el);
                     if (target !== undefined) {
                       if (target) { setSlackBox(target); setActiveTool('select'); }
@@ -1300,7 +1300,7 @@ function App() {
                   lng={mapClickCoord.lng}
                   lat={mapClickCoord.lat}
                   kind={isIntegrating ? 'MANGA' : placingKind!}
-                  initialMangaType={activeTool === 'add-manga-empalme' || activeTool === 'fiber-operation-sangrado' ? 'EMPALME' : 'DISTRIBUCION'}
+                  initialMangaType={activeTool === 'add-manga-empalme' ? 'EMPALME' : 'DISTRIBUCION'}
                   cableId={mapClickCoord.cableId}
                   additionalCables={repairMarker ? [{ id: repairMarker.otherCableId, code: repairMarker.otherCableCode }] : isIntegrating ? integrationCandidates : undefined}
                   initialAdditionalCableIds={repairMarker ? [repairMarker.otherCableId] : undefined}
@@ -1354,7 +1354,7 @@ function App() {
               (placingKind === 'NAP' || placingKind === 'MANGA') && (
                 <div className="map-hint" role="status">
                   {activeTool === 'fiber-operation-sangrado'
-                    ? 'Preparar sangrado: selecciona un tramo de fibra para colocar una manga de empalme. El sangrado con splitter aún no está disponible.'
+                    ? 'Selecciona una fibra para colocar una manga de distribución y configurar su splitter.'
                     : placingKind === 'NAP'
                     ? 'Caja NAP: haz clic sobre un poste (punto negro). Si no los ves, acércate.'
                     : 'Manga: haz clic donde va. Si hay un poste cerca se imanta a él; si no cabe en un poste, colócala al lado.'}
@@ -1573,7 +1573,7 @@ function App() {
       </main>
 
       {connectionsTableTarget && (
-        <ConnectionsTableModal elementKind={connectionsTableTarget.kind} elementId={connectionsTableTarget.id} integrationMode={connectionsTableTarget.integrationMode}
+        <ConnectionsTableModal elementKind={connectionsTableTarget.kind} elementId={connectionsTableTarget.id} integrationMode={connectionsTableTarget.integrationMode} sangrado={connectionsTableTarget.sangrado}
           canEdit={canEdit} onCablesChanged={fetchCables}
           onClose={() => { setConnectionsTableTarget(null); void fetchCutMarkers(); }}
           onTrace={(fiberId) => openTrace(connectionsTableTarget.kind, connectionsTableTarget.id, fiberId)} />

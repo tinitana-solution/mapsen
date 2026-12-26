@@ -236,6 +236,15 @@ class TraceContext {
       await travel(next, device, step.id, direction);
     };
 
+    // En una manga sobre un cable de paso, la entrada usa el lado anterior del trazado y la salida
+    // el posterior. Sin esta distinción, la traza seguiría por el lado del hilo que fue derivado.
+    const splitterPassDirection = (device: Device, fiber: FiberInfo, terminal: DeviceTerminal | null): Direction | undefined => {
+      if (device.kind !== 'MANGA' || device.sheet.cables.find((cable) => cable.cableId === fiber.cableId)?.role !== 'PASS') return undefined;
+      if (terminal?.key.startsWith('SPLITTER_INPUT:')) return -1;
+      if (terminal?.key.startsWith('SPLITTER_OUTPUT:')) return 1;
+      return undefined;
+    };
+
     // El hilo llegó a un dispositivo: sigue por sus fusiones; si no entra en ningún puerto, pasa de largo
     // por la misma fibra. Un hilo en un puerto sin nada más fusionado termina ahí.
     const arrive = async (fiber: FiberInfo, device: Device, parent: number, direction?: Direction) => {
@@ -252,11 +261,13 @@ class TraceContext {
         if (direction && !mappings.some((item) => item[to] === fiber.id)) await travel(fiber, device, parent, direction);
         return;
       }
+      const terminalSide = splitterPassDirection(device, fiber, terminal);
+      if (direction && terminalSide && direction === terminalSide) return;
       for (const partner of partners) {
         const next = await this.fiber(partner.fiberId);
         if (!next || !visit(`port:${partner.fiberId}@${device.kind}:${device.id}:${partner.terminal.key}`)) continue;
         const step = addStep(parent, partner.how, device, next, partner.terminal.label);
-        await travel(next, device, step.id);
+        await travel(next, device, step.id, splitterPassDirection(device, next, partner.terminal));
       }
     };
 
@@ -267,7 +278,7 @@ class TraceContext {
     const input = origin.sheet.fiberMappings.find((mapping) => mapping.inputFiberId === start.id);
     const output = origin.sheet.fiberMappings.find((mapping) => mapping.outputFiberId === start.id);
     if (!input && !output) {
-      await travel(start, origin, first.id);
+      await travel(start, origin, first.id, splitterPassDirection(origin, start, terminal));
       await arrive(start, origin, first.id);
     }
     if (input) {

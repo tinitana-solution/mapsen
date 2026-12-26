@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { Prisma } from '@prisma/client';
 
 @Injectable()
 export class OpticalTopologyValidatorService {
@@ -9,13 +10,13 @@ export class OpticalTopologyValidatorService {
    * Valida si la conexión propuesta crea un ciclo óptico.
    * Utiliza la base de datos para buscar si targetTerminationId ya puede alcanzar a sourceTerminationId.
    */
-  async validateNoCycles(sourceTerminationId: string, targetTerminationId: string): Promise<boolean> {
+  async validateNoCycles(sourceTerminationId: string, targetTerminationId: string, db: Prisma.TransactionClient = this.prisma): Promise<boolean> {
     if (sourceTerminationId === targetTerminationId) {
       throw new BadRequestException('Optical cycle detected: source and target are the same termination');
     }
     
     // Check if there is an existing path from target to source
-    const result = await this.prisma.$queryRaw`
+    const result = await db.$queryRaw`
       WITH RECURSIVE trace AS (
         SELECT id, "sourceTerminationId", "targetTerminationId", ARRAY[id::text] as path_ids
         FROM optical_connections
@@ -47,8 +48,8 @@ export class OpticalTopologyValidatorService {
   /**
    * Valida que una terminación no esté siendo usada doblemente de manera incompatible.
    */
-  async validateTerminationAvailability(terminationId: string): Promise<boolean> {
-    const term = await this.prisma.opticalTermination.findUnique({
+  async validateTerminationAvailability(terminationId: string, db: Prisma.TransactionClient = this.prisma): Promise<boolean> {
+    const term = await db.opticalTermination.findUnique({
       where: { id: terminationId },
       include: {
         sourceConnections: { where: { status: 'ACTIVE', deletedAt: null } },
