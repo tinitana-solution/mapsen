@@ -284,10 +284,13 @@ class TraceContext {
     if (input) {
       await travel(start, origin, first.id, -1);
       await crossMapping(input, origin, first.id, 1);
+      // El otro lado del mismo hilo de paso puede terminar en un puerto de splitter.
+      if (!output && splitterPassDirection(origin, start, terminal) === 1) await arrive(start, origin, first.id, -1);
     }
     if (output) {
       await travel(start, origin, first.id, 1);
       await crossMapping(output, origin, first.id, -1);
+      if (!input && splitterPassDirection(origin, start, terminal) === -1) await arrive(start, origin, first.id, 1);
     }
     return { steps, truncated };
   }

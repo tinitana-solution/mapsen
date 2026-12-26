@@ -160,6 +160,28 @@ describe('cambio de hilo en un cable que pasa por la manga', () => {
 });
 
 describe('derivación de un hilo en una fibra de paso', () => {
+  it('desde la manga conserva un empalme directo y la derivación en el lado opuesto', async () => {
+    const originalStops = stops['F-1'];
+    const originalManga = sheets.manga;
+    try {
+      stops['F-1'] = [...originalStops, { elementType: 'NAP', elementId: 'napB', sequence: 2, fiberFrom: 1, fiberTo: 12 }];
+      sheets.manga = [
+        terminal('SPLITTER_INPUT:in', 'Entrada', ['f1-2'], 'SPL-1'),
+        terminal('SPLITTER_OUTPUT:out', 'Salida', ['f1-1'], 'SPL-1'),
+      ];
+      mappings.manga = [{ id: 'direct', inputFiberId: 'f1-1', outputFiberId: 'f5-1' }];
+      const result = await new TraceService(prisma as any, table as any).traceDevice('box', 'manga', 'f1-1');
+      const steps = result.fibers[0].steps;
+      expect(steps.some((step) => step.how === 'splice' && step.fiberId === 'f5-1')).toBe(true);
+      expect(steps.some((step) => step.how === 'splitter' && step.fiberId === 'f1-2')).toBe(true);
+      expect(steps.some((step) => step.deviceId === 'odf' && step.fiberId === 'f1-2')).toBe(true);
+    } finally {
+      stops['F-1'] = originalStops;
+      sheets.manga = originalManga;
+      delete mappings.manga;
+    }
+  });
+
   it('sigue los lados correctos cuando la salida también pertenece al cable de paso', async () => {
     const originalStops = stops['F-1'];
     const originalManga = sheets.manga;

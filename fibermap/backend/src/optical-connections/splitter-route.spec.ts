@@ -3,8 +3,8 @@ import { OpticalConnectionsService } from './optical-connections.service.js';
 
 const dto = { deviceId: 'manga', sourceFiberId: 'entrada', targetFiberId: 'salida', splitterInputPortId: 'in', splitterOutputPortId: 'out' };
 function setup() {
-  const input = { id: 'in', splitterId: 's', portType: 'INPUT', splitter: { boxId: 'manga', deletedAt: null } };
-  const output = { id: 'out', splitterId: 's', portType: 'OUTPUT', number: 1, splitter: { boxId: 'manga', deletedAt: null } };
+  const input = { id: 'in', splitterId: 's', portType: 'INPUT', status: 'FREE', splitter: { boxId: 'manga', deletedAt: null } };
+  const output = { id: 'out', splitterId: 's', portType: 'OUTPUT', status: 'FREE', number: 1, splitter: { boxId: 'manga', deletedAt: null } };
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue([]),
     box: { findUnique: vi.fn().mockResolvedValue({ id: 'manga', type: 'MANGA', deletedAt: null }) },
@@ -71,6 +71,34 @@ describe('primera etapa de sangrado con splitter', () => {
     const { service, tx, output } = setup();
     output.splitterId = 'otro';
     await expect(service.createFiberSplitterRoute(dto)).rejects.toThrow('mismo splitter');
+    expect(tx.opticalConnection.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una salida reservada aunque no tenga conexiones', async () => {
+    const { service, tx, output } = setup();
+    output.status = 'RESERVED';
+    await expect(service.createFiberSplitterRoute(dto)).rejects.toThrow('no está libre');
+    expect(tx.opticalConnection.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una entrada reservada', async () => {
+    const { service, tx, input } = setup();
+    input.status = 'RESERVED';
+    await expect(service.createFiberSplitterRoute(dto)).rejects.toThrow('está reservada');
+    expect(tx.opticalConnection.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza un cable que comienza en la manga como hilo de entrada', async () => {
+    const { service, tx } = setup();
+    tx.cableConnection.findFirst.mockResolvedValue({ id: 'trayecto', role: 'START' } as never);
+    await expect(service.createFiberSplitterRoute(dto)).rejects.toThrow('lado seleccionado');
+    expect(tx.opticalConnection.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza un cable que termina en la manga como hilo de salida', async () => {
+    const { service, tx } = setup();
+    tx.cableConnection.findFirst.mockResolvedValueOnce({ id: 'entrada', role: 'PASS' } as never).mockResolvedValueOnce({ id: 'salida', role: 'END' } as never);
+    await expect(service.createFiberSplitterRoute(dto)).rejects.toThrow('lado seleccionado');
     expect(tx.opticalConnection.create).not.toHaveBeenCalled();
   });
 

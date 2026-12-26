@@ -43,4 +43,10 @@ describe('elección de cualquier hilo del cable trazado', () => {
     await expect(service.createFiberLink({ ...dto, terminalKey: 'SPLITTER_INPUT:port' })).rejects.toThrow('puerto de splitter');
     expect(prisma.opticalConnection.create).not.toHaveBeenCalled();
   });
+  it('rechaza un puerto de splitter reservado', async () => {
+    const { service, prisma } = setup();
+    prisma.splitterPort.findUnique.mockResolvedValue({ id: 'port', portType: 'OUTPUT', number: 1, status: 'RESERVED', splitter: { boxId: 'nap', code: 'SPL' } } as never);
+    await expect(service.createFiberLink(dto)).rejects.toThrow('no está libre');
+    expect(prisma.opticalConnection.create).not.toHaveBeenCalled();
+  });
 });
