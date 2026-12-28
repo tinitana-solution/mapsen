@@ -32,22 +32,45 @@ const PLACEMARK_START = /<(?:[\w.-]+:)?Placemark(?=[\s>])/g;
 const PLACEMARK_END = /<\/(?:[\w.-]+:)?Placemark\s*>/g;
 const TAG_TAIL = 256;
 
-const ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'", '&apos;': "'" };
-const decodeEntities = (text: string) => text.replace(/&(?:lt|gt|amp|quot|apos|#39);/g, (m) => ENTITIES[m] ?? m);
+const ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+const decodeEntities = (text: string) => text.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, (entity, key: string) => {
+  if (key[0] !== '#') return ENTITIES[key.toLowerCase()] ?? entity;
+  const value = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10);
+  return Number.isInteger(value) && value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff) ? String.fromCodePoint(value) : entity;
+});
 
 function cleanValue(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
-  const text = decodeEntities(raw).trim();
+  const text = decodeEntities(raw.replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1')).trim();
   return !text || text === '<Null>' ? undefined : text;
 }
 
 const FIELD_LABELS = ['CODIGOELEMENTO', 'MIOID', 'Subtipo', 'Propiedad', 'Codigo Estructura', 'Tipo Uso Poste', 'Parroquia', 'Canton', 'Observaciones'] as const;
 type FieldLabel = (typeof FIELD_LABELS)[number];
-const FIELD_PATTERNS = Object.fromEntries(
-  FIELD_LABELS.map((label) => [label, new RegExp(`<td>\\s*${label}\\s*</td>\\s*<td>([^<]*)</td>`, 'i')]),
-) as Record<FieldLabel, RegExp>;
+const fieldKey = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '').toUpperCase();
 
-const POINT_PATTERN = /<(?:[\w.-]+:)?Point[\s>][\s\S]*?<(?:[\w.-]+:)?coordinates\s*>\s*([^<]+?)\s*<\/(?:[\w.-]+:)?coordinates\s*>/;
+// Acepta tanto tablas HTML en description como ExtendedData/Data y SimpleData estándar de KML.
+function inventoryFields(block: string, description: string) {
+  const fields = new Map<string, string>();
+  const put = (key: string | undefined, value: string | undefined) => {
+    const cleanKey = cleanValue(key);
+    const clean = cleanValue(cleanValue(value)?.replace(/<[^>]*>/g, ' '));
+    if (cleanKey && clean) fields.set(fieldKey(cleanKey), clean);
+  };
+  const html = decodeEntities(description);
+  const cells = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]\s*>\s*<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]\s*>/gi;
+  for (const match of html.matchAll(cells)) put(match[1].replace(/<[^>]*>/g, ' '), match[2]);
+  const data = /<(?:[\w.-]+:)?(Data|SimpleData)\b([^>]*)>([\s\S]*?)<\/(?:[\w.-]+:)?\1\s*>/gi;
+  for (const match of block.matchAll(data)) {
+    const name = /(?:^|\s)name\s*=\s*["']([^"']+)["']/i.exec(match[2])?.[1];
+    const value = match[1].toLowerCase() === 'data' ? /<(?:[\w.-]+:)?value\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?value\s*>/i.exec(match[3])?.[1] : match[3];
+    put(name, value);
+  }
+  return (label: FieldLabel) => fields.get(fieldKey(label));
+}
+
+const POINT_BLOCK = /<(?:[\w.-]+:)?Point(?=[\s>])[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?Point\s*>/g;
+const COORDINATES_PATTERN = /<(?:[\w.-]+:)?coordinates\b[^>]*>\s*([^<]+?)\s*<\/(?:[\w.-]+:)?coordinates\s*>/;
 const NAME_PATTERN = /<(?:[\w.-]+:)?name\s*>([\s\S]*?)<\/(?:[\w.-]+:)?name\s*>/;
 const DESCRIPTION_PATTERN = /<(?:[\w.-]+:)?description\s*>([\s\S]*?)<\/(?:[\w.-]+:)?description\s*>/;
 
@@ -64,10 +87,11 @@ function materialOf(subtype: string | undefined): string {
 const slug = (value: string) => value.trim().replace(/\s+/g, '-').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 70);
 
 // Convierte un <Placemark> en un poste. Devuelve null si no es un punto (líneas y polígonos se ignoran).
-export function parsePlacemark(block: string, index: number): ParsedPole | null {
-  const point = POINT_PATTERN.exec(block);
-  if (!point) return null;
-  const [lonText, latText] = point[1].trim().split(/\s+/)[0].split(',');
+export function parsePlacemark(block: string, index: number, pointBlock?: string): ParsedPole | null {
+  const point = pointBlock ?? [...block.matchAll(POINT_BLOCK)][0]?.[1];
+  const coordinates = point && COORDINATES_PATTERN.exec(point)?.[1];
+  if (!coordinates) return null;
+  const [lonText, latText] = coordinates.trim().split(/\s+/)[0].split(',');
   if (!lonText?.trim() || !latText?.trim()) return null;
   const longitude = Number(lonText);
   const latitude = Number(latText);
@@ -76,21 +100,22 @@ export function parsePlacemark(block: string, index: number): ParsedPole | null 
   const rawName = cleanValue(NAME_PATTERN.exec(block)?.[1]?.replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1'));
   const description = (DESCRIPTION_PATTERN.exec(block)?.[1] ?? '').replace(/^\s*<!\[CDATA\[/, '').replace(/\]\]>\s*$/, '');
 
-  const field = (label: FieldLabel) => cleanValue(FIELD_PATTERNS[label].exec(description)?.[1]);
+  const field = inventoryFields(block, description);
   const elementCode = field('CODIGOELEMENTO');
   const subtype = field('Subtipo');
-  const hasInventoryFields = Boolean(elementCode || subtype);
+  const hasInventoryFields = Boolean(elementCode || subtype || field('MIOID'));
 
   if (!hasInventoryFields) {
     // KML genérico: el <name> es el nombre del punto y la descripción (sin etiquetas) son sus notas.
     const plain = decodeEntities(description.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
     const code = slug(rawName ?? '') || `POSTE-${index}`;
-    return { code, name: rawName ?? code, latitude, longitude, notes: plain ? plain.slice(0, 500) : undefined };
+    return { code, name: (rawName ?? code).slice(0, 200), latitude, longitude, notes: plain ? plain.slice(0, 500) : undefined };
   }
 
   // Inventario de empresa eléctrica: el <name> es el usuario que lo creó, no un código de poste.
   const idCode = elementCode ?? field('MIOID');
-  const code = idCode ? `P-${slug(idCode)}` : `POSTE-${index}`;
+  const normalizedCode = idCode ? slug(idCode) : '';
+  const code = normalizedCode ? `P-${normalizedCode}` : `POSTE-${index}`;
   const notes = [
     field('Canton') && `Cantón ${field('Canton')}`,
     field('Parroquia') && `Parroquia ${field('Parroquia')}`,
@@ -101,11 +126,11 @@ export function parsePlacemark(block: string, index: number): ParsedPole | null 
 
   return {
     code,
-    name: `Poste ${idCode ?? index}`,
+    name: `Poste ${idCode ?? index}`.slice(0, 200),
     latitude,
     longitude,
     material: materialOf(subtype),
-    owner: field('Propiedad'),
+    owner: field('Propiedad')?.slice(0, 120),
     notes: notes ? notes.slice(0, 500) : undefined,
   };
 }
@@ -117,7 +142,7 @@ export interface ExtractState {
 
 // Extrae del texto acumulado cada <Placemark> completo y devuelve el resto (un Placemark a medias o
 // el final del texto, por si una etiqueta quedó partida entre dos partes). El resto es siempre pequeño.
-export function extractPlacemarks(buffer: string, onBlock: (block: string) => void, state: ExtractState): string {
+export function extractPlacemarks(buffer: string, onBlock: (block: string) => void, state: ExtractState, onSkipped?: () => void): string {
   let pos = 0;
   for (;;) {
     if (state.skipping) {
@@ -137,11 +162,13 @@ export function extractPlacemarks(buffer: string, onBlock: (block: string) => vo
     if (!end) {
       if (buffer.length - start > MAX_PLACEMARK_CHARS) {
         state.skipping = true;
+        onSkipped?.();
         return buffer.slice(-TAG_TAIL);
       }
       return buffer.slice(start);
     }
-    onBlock(buffer.slice(start, end.index + end[0].length));
+    if (end.index + end[0].length - start > MAX_PLACEMARK_CHARS) onSkipped?.();
+    else onBlock(buffer.slice(start, end.index + end[0].length));
     pos = end.index + end[0].length;
   }
 }
@@ -153,7 +180,9 @@ interface ParseOptions {
 
 export async function parseKmz(file: File, { onProgress, signal }: ParseOptions = {}): Promise<{ poles: ParsedPole[]; ignored: number }> {
   if (signal?.aborted) throw new ImportCancelled();
-  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  let zip: JSZip;
+  try { zip = await JSZip.loadAsync(await file.arrayBuffer()); }
+  catch { throw new Error('No se pudo abrir el KMZ. Comprueba que sea un archivo KMZ válido y no esté dañado.'); }
   if (signal?.aborted) throw new ImportCancelled();
   const entries = Object.values(zip.files).filter((item) => !item.dir && item.name.toLowerCase().endsWith('.kml'));
   if (!entries.length) throw new Error('El KMZ no contiene un archivo KML.');
@@ -166,18 +195,20 @@ export async function parseKmz(file: File, { onProgress, signal }: ParseOptions 
   let lastReport = 0;
 
   const handle = (block: string) => {
-    placemarks += 1;
-    const pole = parsePlacemark(block, placemarks);
-    if (!pole) {
-      ignored += 1;
-      return;
+    const points = [...block.matchAll(POINT_BLOCK)];
+    if (!points.length) { placemarks += 1; ignored += 1; return; }
+    for (const point of points) {
+      placemarks += 1;
+      const pole = parsePlacemark(block, placemarks, point[1]);
+      if (!pole) { ignored += 1; continue; }
+      if (poles.length >= MAX_PARSED_POLES) {
+        throw new Error(`El archivo tiene más de ${MAX_PARSED_POLES.toLocaleString()} postes. Divídelo en varios KMZ por zona.`);
+      }
+      poles.push(pole);
     }
-    if (poles.length >= MAX_PARSED_POLES) {
-      throw new Error(`El archivo tiene más de ${MAX_PARSED_POLES.toLocaleString()} postes. Divídelo en varios KMZ por zona.`);
-    }
-    poles.push(pole);
   };
 
+  const skipOversized = () => { placemarks += 1; ignored += 1; };
   for (const entry of entries) {
     if (signal?.aborted) throw new ImportCancelled();
     const decoder = new TextDecoder('utf-8');
@@ -195,7 +226,7 @@ export async function parseKmz(file: File, { onProgress, signal }: ParseOptions 
         }
         try {
           processedBytes += chunk.length;
-          buffer = extractPlacemarks(buffer + decoder.decode(chunk, { stream: true }), handle, state);
+          buffer = extractPlacemarks(buffer + decoder.decode(chunk, { stream: true }), handle, state, skipOversized);
         } catch (error) {
           stream.pause();
           reject(error);
@@ -210,7 +241,9 @@ export async function parseKmz(file: File, { onProgress, signal }: ParseOptions 
       .on('error', reject)
       .on('end', () => {
         try {
-          extractPlacemarks(buffer + decoder.decode(), handle, state);
+          const rest = extractPlacemarks(buffer + decoder.decode(), handle, state, skipOversized);
+          PLACEMARK_START.lastIndex = 0;
+          if (state.skipping || PLACEMARK_START.test(rest)) throw new Error('El KML está incompleto: falta cerrar un Placemark.');
           resolve();
         } catch (error) { reject(error); }
       })

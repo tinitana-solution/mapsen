@@ -29,12 +29,11 @@ const mb = (bytes: number) => `${Math.round(bytes / 1_000_000).toLocaleString()}
 // Rectángulo que abarca todos los elementos y fibras de la red, ampliado un margen en km.
 function expandedBounds(points: { lat: number; lng: number }[], marginKm: number): Bounds | null {
   if (points.length === 0) return null;
-  const lats = points.map((p) => p.lat);
-  const lngs = points.map((p) => p.lng);
-  const south = Math.min(...lats);
-  const north = Math.max(...lats);
-  const west = Math.min(...lngs);
-  const east = Math.max(...lngs);
+  let south = Infinity, north = -Infinity, west = Infinity, east = -Infinity;
+  for (const { lat, lng } of points) {
+    south = Math.min(south, lat); north = Math.max(north, lat);
+    west = Math.min(west, lng); east = Math.max(east, lng);
+  }
   const dLat = marginKm / 111;
   const dLng = marginKm / (111 * Math.max(Math.cos((((south + north) / 2) * Math.PI) / 180), 0.2));
   return { south: south - dLat, north: north + dLat, west: west - dLng, east: east + dLng };
@@ -56,6 +55,11 @@ export default function PoleImportPage({ onImportCompleted, onOpenMap }: PoleImp
   const [networkPoints, setNetworkPoints] = useState<{ lat: number; lng: number }[]>([]);
   const [areaMode, setAreaMode] = useState<AreaMode>('near');
   const [marginKm, setMarginKm] = useState(1);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    cancelImportRef.current = true;
+  }, []);
 
   // Ubicación de la red actual (ODF, mangas, cajas NAP y fibras) para ofrecer "solo cerca de mi red".
   useEffect(() => {
@@ -101,9 +105,9 @@ export default function PoleImportPage({ onImportCompleted, onOpenMap }: PoleImp
       if (controller.signal.aborted) return;
       setFileName(file.name);
       setAllPoles(poles);
-      setStatus(`${poles.length.toLocaleString()} poste(s) leídos${ignored ? ` (${ignored.toLocaleString()} elementos que no son puntos se ignoraron)` : ''}. Elige qué zona importar.`);
+      setStatus(`${poles.length.toLocaleString()} poste(s) leídos${ignored ? ` (${ignored.toLocaleString()} elementos sin punto válido o demasiado grandes se ignoraron)` : ''}. Elige qué zona importar.`);
     } catch (parseError) {
-      if (!(parseError instanceof ImportCancelled)) {
+      if (abortRef.current === controller && !(parseError instanceof ImportCancelled)) {
         setError(parseError instanceof Error ? parseError.message : 'No se pudo leer el KMZ.');
       }
     } finally {
@@ -123,11 +127,13 @@ export default function PoleImportPage({ onImportCompleted, onOpenMap }: PoleImp
     let imported = 0;
     let skipped = 0;
     let done = 0;
+    let attempted = false;
     setImportProgress({ done: 0, total: selected.length });
     try {
       for (let start = 0; start < selected.length; start += BATCH_SIZE) {
         if (cancelImportRef.current) break;
         const batch = selected.slice(start, start + BATCH_SIZE);
+        attempted = true;
         const body = await apiJson('/poles/import', { method: 'POST', body: JSON.stringify({ poles: batch }) }, 'No se pudieron importar los postes.');
         imported += body.imported ?? 0;
         skipped += body.skipped ?? 0;
@@ -141,12 +147,12 @@ export default function PoleImportPage({ onImportCompleted, onOpenMap }: PoleImp
       );
     } catch (importError) {
       // Lo ya importado queda guardado; al reintentar, los postes existentes se omiten solos.
-      const partial = imported ? ` Se alcanzaron a importar ${imported.toLocaleString()}; puedes reintentar y los ya cargados se omiten.` : '';
+      const partial = attempted ? ` ${imported ? `Se confirmaron ${imported.toLocaleString()} importados. ` : ''}El lote en curso pudo haberse guardado; puedes reintentar y los ya cargados se omiten.` : '';
       setError(`${importError instanceof Error ? importError.message : 'No se pudieron importar los postes.'}${partial}`);
     } finally {
       setImporting(false);
       setImportProgress(null);
-      if (imported > 0) onImportCompleted();
+      if (attempted) onImportCompleted();
     }
   };
 
@@ -215,7 +221,7 @@ export default function PoleImportPage({ onImportCompleted, onOpenMap }: PoleImp
                 <div className="pole-progress" role="status">
                   <progress value={importPercent ?? 0} max={100} aria-label="Progreso de importación" />
                   <span>Importando… {importProgress.done.toLocaleString()} de {importProgress.total.toLocaleString()} ({importPercent}%)</span>
-                  <button type="button" className="pole-clear-button" onClick={() => { cancelImportRef.current = true; }}>Detener</button>
+                  <button type="button" className="pole-clear-button" onClick={() => { cancelImportRef.current = true; }}>Detener después del lote actual</button>
                 </div>
               )}
 
