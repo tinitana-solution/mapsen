@@ -64,12 +64,12 @@ describe('representación compartida de fibras', () => {
     const data = buildCableMapData([{ ...cables[0], path: [] }], separateCableSegments([]));
     expect(data.features).toEqual([]);
   });
-  it('selecciona la primera fibra visible sin confundir otras capas', () => {
+  it('prioriza la línea visible cuando se solapan las zonas de selección', () => {
     expect(cableIdFromMapFeatures([
       { layer: { id: 'postes' }, properties: { cableId: 'no' } },
       { layer: { id: 'cables-hit' }, properties: { cableId: 'b' } },
       { layer: { id: 'cables-line' }, properties: { cableId: 'a' } },
-    ])).toBe('b');
+    ])).toBe('a');
     expect(cableIdFromMapFeatures([{ layer: { id: 'postes' }, properties: { cableId: 'no' } }])).toBeUndefined();
     expect(CABLE_LAYER_IDS).toEqual(['cables-line', 'cables-hit']);
   });

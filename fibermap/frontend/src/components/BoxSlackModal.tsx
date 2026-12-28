@@ -4,7 +4,7 @@ import { apiJson } from '../lib/api';
 import type { NetworkElement } from '../lib/network';
 import './BoxSlackModal.css';
 
-export interface BoxSlack { id: string; boxId: string; cableId: string; cableCode: string; meters: number }
+export interface BoxSlack { id: string; boxId: string; cableId: string; cableCode: string; meters: number; available?: boolean }
 interface SlackData { reservations: BoxSlack[]; cables: { id: string; code: string }[] }
 
 export default function BoxSlackModal({ box, pole, canManage, onClose, onChanged }: { box?: NetworkElement; pole?: { id: string; code: string }; canManage: boolean; onClose: () => void; onChanged: () => void }) {
@@ -64,7 +64,7 @@ export default function BoxSlackModal({ box, pole, canManage, onClose, onChanged
     <p>Metros de cable enrollado físicamente en {pole ? 'este poste' : box?.kind === 'NAP' ? 'esta caja NAP' : 'esta manga'}.</p>
     {loading ? <p role="status">Cargando reservas…</p> : refreshRequired ? <button type="button" onClick={() => void refreshAfterSave()}>Actualizar reservas</button> : <>
       <p className="slack-total">Total: <strong>{data.reservations.reduce((total, record) => total + record.meters, 0).toLocaleString('es')} m</strong></p>
-      {!data.reservations.length ? <p>No hay reservas de cable registradas.</p> : <ul className="slack-records">{data.reservations.map(record => <li key={record.id}><span><strong>{record.cableCode}</strong> · {record.meters.toLocaleString('es')} m</span>{canManage && <span className="slack-actions"><button disabled={saving} onClick={() => { setEditing(record.id); setCableId(record.cableId); setMeters(String(record.meters)); }}>Editar</button><button disabled={saving} onClick={() => mutate('DELETE', record.id)}>Eliminar</button></span>}</li>)}</ul>}
+      {!data.reservations.length ? <p>No hay reservas de cable registradas.</p> : <ul className="slack-records">{data.reservations.map(record => <li key={record.id}><span><strong>{record.cableCode}</strong> · {record.meters.toLocaleString('es')} m{record.available === false && <small> · La fibra ya no pasa por el poste; elimina la reserva o corrige el trazado.</small>}</span>{canManage && <span className="slack-actions"><button disabled={saving || record.available === false} onClick={() => { setEditing(record.id); setCableId(record.cableId); setMeters(String(record.meters)); }}>Editar</button><button disabled={saving} onClick={() => mutate('DELETE', record.id)}>Eliminar</button></span>}</li>)}</ul>}
       {canManage && (data.cables.length ? <form onSubmit={event => { event.preventDefault(); if (validMeters && cableId && !saving) void mutate(editing ? 'PATCH' : 'POST', editing ?? undefined); }}>
         <h3>{editing ? 'Editar reserva' : 'Agregar reserva'}</h3>
         <label>Cable<select value={cableId} disabled={saving || !!editing} onChange={event => setCableId(event.target.value)}>{data.cables.map(cable => <option key={cable.id} value={cable.id}>{cable.code}</option>)}</select></label>

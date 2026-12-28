@@ -6,6 +6,8 @@ function setup() {
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue([]),
     splitter: { findUnique: vi.fn().mockResolvedValue(splitter), update: vi.fn().mockResolvedValue({ ...splitter, deletedAt: new Date() }) },
+    opticalTermination: { findMany: vi.fn().mockResolvedValue([]) },
+    fiberSegment: { findFirst: vi.fn().mockResolvedValue(null) },
     opticalConnection: { findMany: vi.fn().mockResolvedValue([{ id: 'c1' }, { id: 'c2' }]) },
     box: { findUnique: vi.fn().mockResolvedValue({ type: 'MANGA' }) },
   };
@@ -28,6 +30,14 @@ describe('eliminación de splitter', () => {
     await service.remove('s', true);
     expect(connections.removeInTransaction.mock.calls).toEqual([['c1', tx], ['c2', tx]]);
     expect(tx.splitter.update).toHaveBeenCalledOnce();
+  });
+
+  it('no elimina ni forzado un splitter asignado desde el inspector', async () => {
+    const { service, tx } = setup();
+    tx.opticalTermination.findMany.mockResolvedValue([{ id: 'term' }] as never);
+    tx.fiberSegment.findFirst.mockResolvedValue({ id: 'segment' } as never);
+    await expect(service.remove('s', true)).rejects.toThrow('hilos asignados');
+    expect(tx.splitter.update).not.toHaveBeenCalled();
   });
 
   it('no elimina el splitter si falla una conexión', async () => {

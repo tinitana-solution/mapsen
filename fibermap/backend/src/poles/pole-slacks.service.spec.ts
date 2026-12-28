@@ -36,6 +36,16 @@ describe('reservas de cable en postes', () => {
     await expect(service.remove('p', 's')).rejects.toThrow();
     expect(prisma.cableSlack.delete).not.toHaveBeenCalled();
   });
+  it('permite eliminar una reserva antigua pero rechaza editarla si la fibra ya no pasa', async () => {
+    const { service, prisma } = setup();
+    prisma.$queryRaw.mockResolvedValue([]);
+    prisma.cableSlack.findMany.mockResolvedValue([{ id: 's', cableId: 'c', meters: 5 }] as never);
+    expect((await service.list('p')).reservations[0]).toMatchObject({ available: false, cableCode: 'Cable no disponible' });
+    await expect(service.update('p', 's', { meters: 3 })).rejects.toThrow('ya no pasa');
+    expect(prisma.cableSlack.update).not.toHaveBeenCalled();
+    await service.remove('p', 's');
+    expect(prisma.cableSlack.delete).toHaveBeenCalledOnce();
+  });
   it('rechaza postes inexistentes', async () => {
     const { service, prisma } = setup();
     prisma.pole.findFirst.mockResolvedValue(null);

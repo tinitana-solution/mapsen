@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prueba visual de separación de fibras</title>
+  <style>
+    body { margin: 0; font: 15px system-ui, sans-serif; color: #14213d; background: #f1f5f9; }
+    header { padding: 16px 24px; background: white; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { margin: 5px 0; }
+    #map { height: min(72vh, 700px); margin: 16px; border: 1px solid #94a3b8; border-radius: 8px; }
+  </style>
+</head>
+<body>
+<header><h1>Separación de fibras en postes compartidos</h1><p>Rojo: tramo continuo · Azul: poste intermedio · Verde: trazado cercano.</p><p id="selected">Selecciona una de las líneas.</p></header>
+<div id="map"></div>
+<script type="module">
+  import * as maplibregl from 'maplibre-gl';
+  import 'maplibre-gl/dist/maplibre-gl.css';
+  import { separateCableSegments } from '../src/lib/cableSeparation.ts';
+  import { cableIdFromMapFeatures, CABLE_LAYER_IDS } from '../src/lib/cableSelection.ts';
+  const a = { lat: 0, lng: 0 }, b = { lat: 0, lng: 0.001 }, c = { lat: 0, lng: 0.002 };
+  const routes = [
+    { id: 'roja', path: [a, c], color: '#dc2626' },
+    { id: 'azul', path: [a, b, c], color: '#2563eb' },
+    { id: 'verde', path: [{ lat: 0.000009, lng: 0 }, { lat: 0.000009, lng: 0.002 }], color: '#16a34a' },
+  ];
+  const groups = separateCableSegments(routes);
+  const features = routes.flatMap((route) => groups.get(route.id).features.map((feature) => ({ ...feature, properties: { ...feature.properties, color: route.color } })));
+  const map = new maplibregl.Map({ container: 'map', center: [0.001, 0], zoom: 18, style: { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e7eef3' } }] } });
+  map.on('load', () => {
+    map.addSource('cables', { type: 'geojson', data: { type: 'FeatureCollection', features } });
+    map.addLayer({ id: 'cables-line', type: 'line', source: 'cables', paint: { 'line-color': ['get', 'color'], 'line-width': 4, 'line-offset': ['get', 'offset'] } });
+    map.addLayer({ id: 'cables-hit', type: 'line', source: 'cables', paint: { 'line-color': '#000', 'line-width': 16, 'line-opacity': 0.01, 'line-offset': ['get', 'offset'] } });
+  });
+  map.on('click', (event) => {
+    const id = cableIdFromMapFeatures(map.queryRenderedFeatures(event.point, { layers: CABLE_LAYER_IDS }));
+    document.getElementById('selected').textContent = id ? `Fibra seleccionada: ${id}` : 'Ninguna fibra seleccionada.';
+  });
+</script>
+</body>
+</html>

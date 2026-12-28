@@ -7,6 +7,7 @@ import { PolesService } from '../poles/poles.service.js';
 import { ConnectionsTableService } from '../cables/connections-table.service.js';
 import type { Cable, CableConnection } from '@prisma/client';
 import { assertCutMarkerEndpoints } from '../cables/cut-markers.js';
+import { assertNoAssignedSplitterPorts } from '../splitters/splitter-assignments.js';
 
 @Injectable()
 export class BoxesService {
@@ -178,50 +179,51 @@ export class BoxesService {
   }
 
   async update(id: string, dto: UpdateBoxDto) {
-    const box = await this.prisma.box.findUnique({ where: { id } });
-    if (!box || box.deletedAt) throw new NotFoundException('Elemento no encontrado');
-
-    if ((dto.mangaType !== undefined || dto.capacity !== undefined) && box.type !== 'MANGA') {
-      throw new BadRequestException('El tipo de manga y los hilos solo aplican a mangas');
-    }
-    if (box.type === 'MANGA' && (dto.mangaType ?? box.mangaType) !== 'EMPALME' &&
-      (dto.latitude !== undefined || dto.longitude !== undefined || dto.mangaType !== undefined)) {
-      await this.assertMangaOnPole(dto.latitude ?? Number(box.latitude), dto.longitude ?? Number(box.longitude));
-    }
-    // Al dejar de ser de distribución, se retira su splitter manual si no tiene puertos en uso.
-    if (dto.mangaType && dto.mangaType !== 'DISTRIBUCION' && box.mangaType === 'DISTRIBUCION') {
-      const splitters = await this.prisma.splitter.findMany({ where: { boxId: id, deletedAt: null }, include: { ports: true } });
-      if (splitters.some((splitter) => splitter.ports.some((port) => port.status !== 'FREE'))) {
-        throw new BadRequestException('El splitter de esta manga tiene puertos en uso: libéralos antes de cambiarla a otro tipo.');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))::text`;
+      const box = await tx.box.findUnique({ where: { id } });
+      if (!box || box.deletedAt) throw new NotFoundException('Elemento no encontrado');
+      if ((dto.mangaType !== undefined || dto.capacity !== undefined) && box.type !== 'MANGA') {
+        throw new BadRequestException('El tipo de manga y los hilos solo aplican a mangas');
       }
-      await this.prisma.splitter.updateMany({ where: { boxId: id, deletedAt: null }, data: { deletedAt: new Date() } });
-    }
+      const latitude = dto.latitude ?? Number(box.latitude), longitude = dto.longitude ?? Number(box.longitude);
+      const moved = latitude !== Number(box.latitude) || longitude !== Number(box.longitude);
+      if (box.type === 'MANGA' && moved) {
+        const connected = await tx.cableConnection.findFirst({ where: { elementType: 'MANGA', elementId: id, cable: { deletedAt: null } }, select: { id: true } });
+        if (connected) throw new BadRequestException('No se puede mover una manga conectada a fibras. Conserva su posición para no separar el empalme del trazado.');
+      }
+      if (box.type === 'MANGA' && (dto.mangaType ?? box.mangaType) !== 'EMPALME' && (moved || dto.mangaType !== undefined)) {
+        await this.assertMangaOnPole(latitude, longitude);
+      }
+      if (box.type === 'NAP' && moved) await this.assertNapOnPole(latitude, longitude);
 
-    if (box.type === 'NAP' && (dto.latitude !== undefined || dto.longitude !== undefined)) {
-      await this.assertNapOnPole(dto.latitude ?? Number(box.latitude), dto.longitude ?? Number(box.longitude));
-    }
-
-    const updated = await this.prisma.box.update({
-      where: { id },
-      data: {
-        name: dto.name?.trim(),
-        status: dto.status,
-        mangaType: dto.mangaType,
-        capacity: dto.capacity,
-        latitude: dto.latitude,
-        longitude: dto.longitude,
-      },
-    });
-
-    if (dto.latitude !== undefined && dto.longitude !== undefined) {
-      await this.prisma.$executeRaw`
-        UPDATE boxes
-        SET geometry = ST_SetSRID(ST_MakePoint(${dto.longitude}, ${dto.latitude}), 4326)
-        WHERE id = ${id}
+      // La conversión y la retirada de splitters libres se guardan juntas y bajo el mismo bloqueo
+      // que las conexiones. Las asignaciones hechas desde el inspector también ocupan puertos.
+      if (dto.mangaType && dto.mangaType !== 'DISTRIBUCION' && box.mangaType === 'DISTRIBUCION') {
+        const splitters = await tx.splitter.findMany({ where: { boxId: id, deletedAt: null }, include: { ports: true } });
+        if (splitters.some((splitter) => splitter.ports.some((port) => port.status !== 'FREE'))) {
+          throw new BadRequestException('El splitter de esta manga tiene puertos en uso: libéralos antes de cambiarla a otro tipo.');
+        }
+        const ids = splitters.flatMap((splitter) => splitter.ports.map((port) => port.id));
+        await assertNoAssignedSplitterPorts(tx, id, ids);
+        if (ids.length) {
+          const connection = await tx.opticalConnection.findFirst({ where: { deletedAt: null, OR: [
+            { sourceTermination: { boxId: id, entityId: { in: ids }, entityType: { in: ['SPLITTER_INPUT', 'SPLITTER_OUTPUT'] } } },
+            { targetTermination: { boxId: id, entityId: { in: ids }, entityType: { in: ['SPLITTER_INPUT', 'SPLITTER_OUTPUT'] } } },
+          ] }, select: { id: true } });
+          if (connection) throw new BadRequestException('El splitter de esta manga tiene conexiones activas: libéralas antes de cambiarla de tipo.');
+        }
+        await tx.splitter.updateMany({ where: { boxId: id, deletedAt: null }, data: { deletedAt: new Date() } });
+      }
+      const updated = await tx.box.update({ where: { id }, data: {
+        name: dto.name?.trim(), status: dto.status, mangaType: dto.mangaType, capacity: dto.capacity,
+        latitude: dto.latitude, longitude: dto.longitude,
+      } });
+      if (moved) await tx.$executeRaw`
+        UPDATE boxes SET geometry = ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326) WHERE id = ${id}
       `;
-    }
-
-    return updated;
+      return updated;
+    }, { maxWait: 10_000, timeout: 20_000 });
   }
 
   async remove(id: string) {

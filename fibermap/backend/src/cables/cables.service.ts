@@ -19,6 +19,7 @@ import {
 } from '../domain/network-rules.js';
 import {
   connectionsFromPath,
+  closestPointOnPath,
   distanceMeters,
   nearestWithin,
   snapPathToElements,
@@ -577,6 +578,24 @@ export class CablesService {
     };
   }
 
+  private async assertSlacksOnPath(cableId: string, path: SnappedPoint[], connections: ConnectionPoint[]) {
+    const slacks = await this.prisma.cableSlack.findMany({ where: { cableId }, select: { locationType: true, locationId: true } });
+    const poleIds = [...new Set(slacks.filter((item) => item.locationType === 'POLE').map((item) => item.locationId))];
+    const poles = poleIds.length ? await this.prisma.pole.findMany({ where: { id: { in: poleIds }, deletedAt: null }, select: { id: true, code: true, latitude: true, longitude: true } }) : [];
+    for (const slack of slacks) {
+      if (slack.locationType === 'POLE') {
+        const pole = poles.find((item) => item.id === slack.locationId);
+        const closest = pole && closestPointOnPath({ lat: Number(pole.latitude), lng: Number(pole.longitude) }, path);
+        if (!pole || !closest || closest.distance > POLE_VERTEX_TOLERANCE_METERS) {
+          throw new BadRequestException(`El nuevo trazado debe pasar por el poste ${pole?.code ?? 'de una reserva'} o debes retirar primero esa reserva.`);
+        }
+      } else if (slack.locationType === 'BOX' || slack.locationType === 'ODF') {
+        const found = connections.some((item) => item.element.id === slack.locationId && (slack.locationType === 'ODF' ? item.element.kind === 'ODF' : item.element.kind === 'NAP' || item.element.kind === 'MANGA'));
+        if (!found) throw new BadRequestException('El nuevo trazado debe conservar los dispositivos con reservas de cable o debes retirar primero esas reservas.');
+      }
+    }
+  }
+
   async update(id: string, dto: UpdateCableDto) {
     const current = await this.findOne(id);
     if (dto.fiberCount !== undefined && dto.fiberCount < current.fiberCount) {
@@ -588,6 +607,7 @@ export class CablesService {
     if (resolved) {
       const markers = await this.prisma.cableRouteNode.findMany({ where: { nodeType: 'CUT_MARKER', OR: [{ cableId: id }, { nodeId: id }] } });
       assertCutMarkerEndpoints(id, resolved.path, markers);
+      await this.assertSlacksOnPath(id, resolved.path, resolved.connections);
     }
 
     // Cambiar el nombre (código) de la fibra: no puede quedar vacío ni repetir el de otra fibra.

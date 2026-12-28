@@ -26,7 +26,10 @@ export class PoleSlacksService {
   async list(id: string) {
     const cables = await this.cables(id);
     const records = await this.prisma.cableSlack.findMany({ where: { locationType: 'POLE', locationId: id } });
-    return { cables, reservations: records.map(record => ({ id: record.id, cableId: record.cableId, cableCode: cables.find(c => c.id === record.cableId)?.code ?? 'Cable no disponible', meters: Number(record.meters) })) };
+    return { cables, reservations: records.map(record => {
+      const cable = cables.find(item => item.id === record.cableId);
+      return { id: record.id, cableId: record.cableId, cableCode: cable?.code ?? 'Cable no disponible', available: Boolean(cable), meters: Number(record.meters) };
+    }) };
   }
 
   async map() {
@@ -53,7 +56,8 @@ export class PoleSlacksService {
   }
 
   async update(poleId: string, id: string, dto: UpdateBoxSlackDto) {
-    await this.owned(poleId, id);
+    const record = await this.owned(poleId, id);
+    if (!(await this.cables(poleId)).some((cable) => cable.id === record.cableId)) throw new BadRequestException('La fibra ya no pasa por este poste. Elimina la reserva o corrige el trazado.');
     return this.prisma.cableSlack.update({ where: { id }, data: { meters: this.meters(dto.meters) } });
   }
 

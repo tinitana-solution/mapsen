@@ -5,6 +5,7 @@ import { CreateSplitterDto } from './dto/create-splitter.dto.js';
 import { OpticalConnectionsService } from '../optical-connections/optical-connections.service.js';
 import { NAP_MAX_SPLITTER_OUTPUTS, splitterOutputs } from '../domain/network-rules.js';
 import type { Prisma } from '@prisma/client';
+import { assertNoAssignedSplitterPorts } from './splitter-assignments.js';
 
 @Injectable()
 export class SplittersService {
@@ -26,13 +27,12 @@ export class SplittersService {
     }
 
     const totalPorts = splitter.inputCount + splitter.outputCount;
-    let usedPorts = 0;
-
-    for (const port of splitter.ports) {
-      if (port.status === 'USED' || port.status === 'ACTIVE') {
-        usedPorts += 1;
-      }
-    }
+    const terms = await this.prisma.opticalTermination.findMany({ where: { entityType: { in: ['SPLITTER_INPUT', 'SPLITTER_OUTPUT'] }, entityId: { in: splitter.ports.map((port) => port.id) }, ...(splitter.boxId ? { boxId: splitter.boxId } : {}) }, select: { id: true, entityId: true } });
+    const ids = terms.map((term) => term.id);
+    const segments = ids.length ? await this.prisma.fiberSegment.findMany({ where: { status: 'ACTIVE', OR: [{ startTerminationId: { in: ids } }, { endTerminationId: { in: ids } }] }, select: { startTerminationId: true, endTerminationId: true } }) : [];
+    const active = new Set(segments.flatMap((segment) => [segment.startTerminationId, segment.endTerminationId]));
+    const assignedPorts = new Set(terms.filter((term) => active.has(term.id)).map((term) => term.entityId));
+    const usedPorts = splitter.ports.filter((port) => port.status === 'USED' || port.status === 'ACTIVE' || assignedPorts.has(port.id)).length;
 
     let occupationPercentage = 0;
     if (totalPorts > 0) {
@@ -156,6 +156,7 @@ export class SplittersService {
           });
           outputCount = target;
         } else {
+          await assertNoAssignedSplitterPorts(tx, current.boxId, current.ports.map((port) => port.id), true);
           if (current.ports.some((p) => p.status !== 'FREE')) {
             throw new BadRequestException('No se puede reducir la relación: el splitter tiene puertos en uso.');
           }
@@ -193,6 +194,7 @@ export class SplittersService {
       const splitter = await tx.splitter.findUnique({ where: { id }, include: { ports: true } });
       if (!splitter || splitter.deletedAt) throw new NotFoundException('Splitter no encontrado');
       const portIds = splitter.ports.map((port) => port.id);
+      await assertNoAssignedSplitterPorts(tx, splitter.boxId, portIds);
       const connections = portIds.length
         ? await tx.opticalConnection.findMany({
             where: {
